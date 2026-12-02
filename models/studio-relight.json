@@ -1,0 +1,19 @@
+{
+  "method": "MLP; one tanh hidden layer; supervised lighting-parameter regression; Adam",
+  "train_count": 4200,
+  "holdout_count": 800,
+  "reference_photo_count": 0,
+  "warm_started": false,
+  "data": "locally generated paired exposure, color cast, and directional light patches",
+  "device": "CPU",
+  "steps": 600,
+  "seed": 24050327,
+  "trainable_parameters": 1301,
+  "train_mse_first_50": 0.01616198491305113,
+  "train_mse_last_50": 0.008488650880753994,
+  "holdout_coefficient_mse": 0.008542636409401894,
+  "holdout_rgb_mae_before": 0.1274736523628235,
+  "holdout_rgb_mae_after": 0.0740673616528511,
+  "holdout_relative_mae_reduction_pct": 41.89594268798828,
+  "training_seconds": 0.82
+}
