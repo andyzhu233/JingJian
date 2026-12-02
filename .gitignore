@@ -1,0 +1,44 @@
+# 本地数据、私有素材和生成结果
+/data/
+/references/
+/photos/
+/uploads/
+/outputs/
+/artifacts/
+/test-results/
+/playwright-report/
+*.sqlite*
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.log
+*.pid
+*.partial
+
+# 密钥和本地配置
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+管理员登录.txt
+
+# 虚拟环境和本地开发工具
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+node_modules/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Model weights stay local; only public evaluation results are tracked.
+/models/*
+!/models/studio-relight.json
