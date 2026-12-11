@@ -1,0 +1,46 @@
+# Local secrets; example configuration is public.
+.env*
+!.env.example
+*.key
+*.pem
+
+# User data and generated artifacts.
+data/
+logs/
+*.db*
+*.sqlite*
+*.log
+*.pid
+*.partial
+
+# Independent Python environments and caches; uv.lock files remain tracked.
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.uv-cache/
+.coverage
+htmlcov/
+
+# Model weights remain local; models/manifest.json remains tracked.
+/models/hivision/
+/models/fashn-vton/
+*.onnx
+*.safetensors
+*.pt
+*.pth
+*.bin
+*.npz
+*.ckpt
+
+# Frontend, test, editor and OS artifacts.
+node_modules/
+playwright-report/
+test-results/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
