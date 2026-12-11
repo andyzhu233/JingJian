@@ -1,5 +1,78 @@
-"""M0 实测、M2 接入 FASHN VTON v1.5 BF16、DWPose 与 Human Parser。
+"""Lazy, cached CUDA/BF16 FASHN inference without database access."""
 
-只执行冻结参数的 tops 推理，记录模型、参数、seed、设备和耗时；
-依赖与权重按 M0 清单锁定，不在模块导入时下载或加载模型。
-"""
+import os
+from pathlib import Path
+from threading import Lock
+from time import perf_counter
+from uuid import uuid4
+
+ROOT = Path(__file__).resolve().parents[2]
+WEIGHTS = ROOT / "models/fashn-vton"
+pipeline = None
+load_lock = Lock()
+
+
+def run_tryon(
+    person_path: Path,
+    garment_path: Path,
+    output_path: Path,
+    category: str = "tops",
+    garment_photo_type: str = "flat-lay",
+    num_timesteps: int = 30,
+    seed: int = 42,
+) -> dict:
+    global pipeline
+    with load_lock:
+        if pipeline is None:
+            os.environ["HF_HOME"] = str(WEIGHTS / "hf-cache")
+            os.environ["HF_ENDPOINT"] = "https://hf-mirror.com"
+            os.environ["MPLCONFIGDIR"] = str(WEIGHTS / "matplotlib")
+            import torch
+            import onnxruntime as ort
+            from fashn_vton import TryOnPipeline
+
+            ort.preload_dlls()
+            loaded = TryOnPipeline(weights_dir=str(WEIGHTS), device="cuda")
+            if next(loaded.tryon_model.parameters()).dtype != torch.bfloat16:
+                raise RuntimeError("FASHN requires a BF16 model on CUDA")
+            pose = loaded.pose_model.pose_estimation
+            sessions = (pose.session_det, pose.session_pose)
+            if any(s.get_providers()[0] != "CUDAExecutionProvider" for s in sessions):
+                raise RuntimeError("DWPose requires CUDAExecutionProvider")
+            pipeline = loaded
+
+    import torch
+    from PIL import Image, ImageOps
+
+    with Image.open(person_path) as image:
+        person = ImageOps.exif_transpose(image).convert("RGB")
+    with Image.open(garment_path) as image:
+        garment = ImageOps.exif_transpose(image).convert("RGB")
+    torch.cuda.synchronize()
+    started = perf_counter()
+    result = pipeline(
+        person_image=person,
+        garment_image=garment,
+        category=category,
+        garment_photo_type=garment_photo_type,
+        num_samples=1,
+        num_timesteps=num_timesteps,
+        seed=seed,
+    )
+    torch.cuda.synchronize()
+    elapsed = perf_counter() - started
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = output_path.with_name(f".{output_path.stem}.{uuid4().hex}.png")
+    result.images[0].save(temporary)
+    os.replace(temporary, output_path)
+    return {
+        "model": "fashn-vton-1.5",
+        "device": "cuda",
+        "dtype": "torch.bfloat16",
+        "category": category,
+        "garment_photo_type": garment_photo_type,
+        "num_timesteps": num_timesteps,
+        "seed": seed,
+        "inference_seconds": elapsed,
+        "output_path": str(output_path),
+    }
