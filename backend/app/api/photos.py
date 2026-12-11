@@ -1,0 +1,57 @@
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, Request, UploadFile
+
+from ..db import paginate, write
+from ..models import files, photos, uuid
+from ..storage import (
+    library_query,
+    owned,
+    read_file,
+    release_files,
+    store_upload,
+    unlink_files,
+)
+from . import Page, PageSize
+from .auth import user_id
+
+router = APIRouter(prefix="/photos")
+
+
+@router.post("", status_code=201)
+def upload(file: UploadFile, request: Request, uid: str = Depends(user_id)):
+    root = request.app.state.settings.data
+    item = store_upload(file.file, root, uid)
+    pid = uuid()
+    try:
+        with write(request.app.state.engine) as conn:
+            conn.execute(files.insert().values(**item))
+            conn.execute(
+                photos.insert().values(
+                    id=pid, user_id=uid, file_id=item["id"], name=Path(file.filename or "photo").name[:255]
+                )
+            )
+            return dict(conn.execute(library_query(photos, uid).where(photos.c.id == pid)).mappings().one())
+    except Exception:
+        unlink_files(root, [item["path"]])
+        raise
+
+
+@router.get("")
+def listing(request: Request, page: Page = 1, page_size: PageSize = 20, uid: str = Depends(user_id)):
+    with request.app.state.engine.connect() as conn:
+        return paginate(conn, library_query(photos, uid), page, page_size)
+
+
+@router.get("/{photo_id}/file")
+def download(photo_id: str, request: Request, uid: str = Depends(user_id)):
+    return read_file(request, photos, uid, photo_id)
+
+
+@router.delete("/{photo_id}", status_code=204)
+def remove(photo_id: str, request: Request, uid: str = Depends(user_id)):
+    with write(request.app.state.engine) as conn:
+        item = owned(conn, photos, uid, photo_id)
+        conn.execute(photos.delete().where(photos.c.id == photo_id))
+        paths = release_files(conn, [item["file_id"]])
+    unlink_files(request.app.state.settings.data, paths)
