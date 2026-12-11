@@ -136,6 +136,17 @@ def test_multiple_faces_reported(tmp_path):
         adapter.run_id_photo(person, tmp_path / "result", {})
 
 
+def test_glasses_portrait_does_not_detect_clothing_as_second_face(tmp_path):
+    person = PERSON.parents[2] / "e2e_test/inputs/id_person_1.jpg"
+    outputs = adapter.run_id_photo(person, tmp_path, {
+        "width": 295, "height": 413, "background": "blue",
+    })
+    with Image.open(outputs[0]["path"]) as image:
+        assert image.size == (295, 413)
+    with Image.open(outputs[1]["path"]) as image:
+        assert image.getchannel("A").getextrema() == (0, 255)
+
+
 def test_models_are_cached_and_cpu_only(tmp_path):
     adapter.run_id_photo(PERSON, tmp_path / "first", {"export_transparent": False})
     creator = adapter._CREATOR

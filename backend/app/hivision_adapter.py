@@ -1,6 +1,7 @@
 """Hivision-MODNet + MTCNN CPU 证件照；缓存模型并串行使用共享 IDCreator。"""
 
 import sys
+from functools import partial
 from io import BytesIO
 from pathlib import Path
 from threading import Lock
@@ -57,6 +58,8 @@ def run_id_photo(person_path: Path, output_dir: Path, params: dict) -> list[dict
             for name in ("pnet", "rnet", "onet"):
                 setattr(MTCNN, f"_MTCNN__{name.upper()}", str(_WEIGHTS / f"{name}.onnx"))
             face_detector.mtcnn = MTCNN()  # mtcnn-runtime 1.0.0 固定使用 CPU。
+            # 证件照按半分辨率检测时，排除衣物纹理产生的微小人脸误检框。
+            face_detector.mtcnn.detect = partial(face_detector.mtcnn.detect, min_face_size=40)
             _CREATOR = IDCreator()
             # 在抠图修补前检查人脸，避免无人脸图片先触发空轮廓错误。
             _CREATOR.before_all = face_detector.detect_face_mtcnn
