@@ -17,7 +17,7 @@ from .models import api_usage, files, job_inputs, jobs, utc, uuid, works
 from .storage import drop_inputs, release_files, unlink_files
 
 logger = logging.getLogger(__name__)
-LIMITS = {"id_photo": 1, "virtual_tryon": 1, "portrait": 3}
+LIMITS = {"id_photo": 1, "virtual_tryon": 1, "portrait": 2}
 
 
 def attempt_filter(job):
@@ -65,7 +65,9 @@ class Scheduler:
     def recover(self):
         paths = []
         with write(self.engine) as conn:
-            for job in conn.execute(select(jobs).where(jobs.c.status == "running")).mappings().all():
+            for job in (
+                conn.execute(select(jobs).where(jobs.c.status == "running")).mappings().all()
+            ):
                 if job["external_task_id"] or job["step"] == "gpu_submitting":
                     continue
                 if job["step"] == "submitting":
@@ -76,7 +78,12 @@ class Scheduler:
                     conn.execute(
                         jobs.update()
                         .where(*attempt_filter(job))
-                        .values(status="queued", step="queued", attempt_id=None, updated_at=utc())
+                        .values(
+                            status="queued",
+                            step="queued",
+                            attempt_id=None,
+                            updated_at=utc(),
+                        )
                     )
                 if job["deleted_at"]:
                     paths.extend(release_files(conn, drop_inputs(conn, job["id"])))
@@ -116,7 +123,10 @@ class Scheduler:
                             .all()
                         )
                     for jid in candidates:
-                        self.active[jid] = (kind, asyncio.create_task(self.execute(jid)))
+                        self.active[jid] = (
+                            kind,
+                            asyncio.create_task(self.execute(jid)),
+                        )
                 await asyncio.sleep(min(self.settings.poll_seconds, 0.25))
         finally:
             tasks = [task for _, task in self.active.values()]
@@ -129,9 +139,17 @@ class Scheduler:
         conn.execute(
             jobs.update()
             .where(*attempt_filter(job))
-            .values(status=status, step=status, error=message, updated_at=utc(), result_urls=None)
+            .values(
+                status=status,
+                step=status,
+                error=message,
+                updated_at=utc(),
+                result_urls=None,
+            )
         )
-        pending = api_usage.update().where(api_usage.c.job_id == job["id"], api_usage.c.state == "reserved")
+        pending = api_usage.update().where(
+            api_usage.c.job_id == job["id"], api_usage.c.state == "reserved"
+        )
         if status == "unknown":
             conn.execute(pending.values(state="unknown"))
         else:
@@ -141,7 +159,12 @@ class Scheduler:
         with write(self.engine) as conn:
             job = dict(conn.execute(select(jobs).where(jobs.c.id == jid)).mappings().one())
             if job["status"] == "queued":
-                job.update(status="running", step="preparing", attempt_id=uuid(), updated_at=utc())
+                job.update(
+                    status="running",
+                    step="preparing",
+                    attempt_id=uuid(),
+                    updated_at=utc(),
+                )
                 conn.execute(
                     jobs.update()
                     .where(jobs.c.id == jid, jobs.c.status == "queued")
@@ -163,7 +186,11 @@ class Scheduler:
                 outputs = await asyncio.to_thread(mock_outputs, root / dict(inputs)["person"], dest)
             elif job["type"] == "id_photo":
                 outputs = await asyncio.get_running_loop().run_in_executor(
-                    self.pool, local_id_photo, root / dict(inputs)["person"], dest, job["params"]
+                    self.pool,
+                    local_id_photo,
+                    root / dict(inputs)["person"],
+                    dest,
+                    job["params"],
                 )
             elif job["type"] == "virtual_tryon":
                 outputs = await self.tryon(job, dict(inputs), dest)
@@ -174,7 +201,9 @@ class Scheduler:
             # This is the job boundary. Persist the failure without logging signed URLs or photo data.
             name = type(exc).__name__
             with write(self.engine) as conn:
-                current = conn.execute(select(jobs).where(*attempt_filter(job))).mappings().one_or_none()
+                current = (
+                    conn.execute(select(jobs).where(*attempt_filter(job))).mappings().one_or_none()
+                )
                 if current is not None:
                     uncertain = current["type"] == "portrait" and current["step"] in {
                         "submitting",
@@ -228,7 +257,12 @@ class Scheduler:
                     conn.execute(
                         jobs.update()
                         .where(*attempt_filter(job), jobs.c.deleted_at.is_not(None))
-                        .values(status="cancelled", step="deleted", updated_at=utc(), result_urls=None)
+                        .values(
+                            status="cancelled",
+                            step="deleted",
+                            updated_at=utc(),
+                            result_urls=None,
+                        )
                     )
                     return
                 for index, record in enumerate(outputs):
@@ -264,7 +298,9 @@ class Scheduler:
 
     def update(self, job, **changes):
         with write(self.engine) as conn:
-            conn.execute(jobs.update().where(*attempt_filter(job)).values(updated_at=utc(), **changes))
+            conn.execute(
+                jobs.update().where(*attempt_filter(job)).values(updated_at=utc(), **changes)
+            )
         job.update(changes)
 
     async def tryon(self, job, inputs, directory):
@@ -285,7 +321,11 @@ class Scheduler:
             )
             response = await self.client.post(url, headers=headers, json=body)
             response.raise_for_status()
-            self.update(job, external_task_id=response.json()["execution_id"], step="gpu_polling")
+            self.update(
+                job,
+                external_task_id=response.json()["execution_id"],
+                step="gpu_polling",
+            )
         deadline = datetime.fromisoformat(job["updated_at"]) + timedelta(minutes=15)
         while True:
             if completion.is_file():
@@ -293,7 +333,9 @@ class Scheduler:
                 if result["job_id"] != job["id"] or result["attempt_id"] != job["attempt_id"]:
                     raise ValueError("GPU completion belongs to a different attempt")
             else:
-                response = await self.client.get(url + "/" + job["external_task_id"], headers=headers)
+                response = await self.client.get(
+                    url + "/" + job["external_task_id"], headers=headers
+                )
                 response.raise_for_status()
                 result = response.json()
             if result["status"] == "succeeded":
@@ -348,7 +390,11 @@ class Scheduler:
                 conn.execute(
                     jobs.update()
                     .where(*attempt_filter(job))
-                    .values(step="polling", external_task_id=result["task_id"], updated_at=utc())
+                    .values(
+                        step="polling",
+                        external_task_id=result["task_id"],
+                        updated_at=utc(),
+                    )
                 )
                 conn.execute(
                     api_usage.update()
@@ -378,13 +424,20 @@ class Scheduler:
                         api_usage.update()
                         .where(api_usage.c.job_id == job["id"])
                         .values(
-                            state="settled", reserved_microyuan=0, settled_microyuan=amount, usage=usage
+                            state="settled",
+                            reserved_microyuan=0,
+                            settled_microyuan=amount,
+                            usage=usage,
                         )
                     )
                     conn.execute(
                         jobs.update()
                         .where(*attempt_filter(job))
-                        .values(step="downloading", result_urls=result["image_urls"], updated_at=utc())
+                        .values(
+                            step="downloading",
+                            result_urls=result["image_urls"],
+                            updated_at=utc(),
+                        )
                     )
                 job.update(step="downloading", result_urls=result["image_urls"])
             elif status in {"FAILED", "CANCELED", "CANCELLED"}:
@@ -415,7 +468,12 @@ class Scheduler:
                     )
                 outputs.append(output_record(path, "portrait"))
             except (httpx.HTTPError, UnidentifiedImageError) as exc:
-                logger.warning("Job %s output %d unavailable (%s)", job["id"], i, type(exc).__name__)
+                logger.warning(
+                    "Job %s output %d unavailable (%s)",
+                    job["id"],
+                    i,
+                    type(exc).__name__,
+                )
                 last_error = exc
         if not outputs and last_error is not None:
             raise last_error

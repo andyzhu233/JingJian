@@ -21,7 +21,7 @@ from types import ModuleType
 from app import qwen_provider
 from app.config import CONSENT_VERSION, COOKIE, Settings
 from app.main import create_app
-from app.models import api_usage, files, works
+from app.models import api_usage, files, job_inputs, works
 
 API = "/api/v1"
 ORIGIN = "http://localhost:5173"
@@ -57,7 +57,8 @@ def account(client, name, *, login=False):
     client.headers.update({"Origin": ORIGIN, "X-CSRF-Token": csrf})
     password = "admin-secret" if name == "admin" else "user-password"
     res = client.post(
-        API + ("/auth/login" if login else "/auth/register"), json={"username": name, "password": password}
+        API + ("/auth/login" if login else "/auth/register"),
+        json={"username": name, "password": password},
     )
     assert res.status_code == (200 if login else 201), res.text
     client.headers["X-CSRF-Token"] = res.json()["csrf_token"]
@@ -65,13 +66,19 @@ def account(client, name, *, login=False):
 
 
 def upload(client, color="blue"):
-    res = client.post(API + "/photos", files={"file": ("face.png", image_bytes(color), "image/png")})
+    res = client.post(
+        API + "/photos", files={"file": ("face.png", image_bytes(color), "image/png")}
+    )
     assert res.status_code == 201, res.text
     return res.json()
 
 
 def body(pid, kind="id_photo", **params):
-    return {"type": kind, "inputs": [{"role": "person", "photo_id": pid}], "params": params}
+    return {
+        "type": kind,
+        "inputs": [{"role": "person", "photo_id": pid}],
+        "params": params,
+    }
 
 
 def post_job(client, payload, key):
@@ -89,7 +96,10 @@ def until(read, condition=bool):
 
 
 def complete(client, jid, status="succeeded"):
-    return until(lambda: client.get(API + "/jobs/" + jid).json(), lambda j: j.get("status") == status)
+    return until(
+        lambda: client.get(API + "/jobs/" + jid).json(),
+        lambda j: j.get("status") == status,
+    )
 
 
 def run_id(person_path, output_dir, params):
@@ -139,12 +149,16 @@ def test_auth_origin_csrf_session_and_ownership(config):
             == 403
         )
         assert (
-            client.post(API + "/auth/register", json=creds, headers={"Origin": ORIGIN}).status_code == 403
+            client.post(API + "/auth/register", json=creds, headers={"Origin": ORIGIN}).status_code
+            == 403
         )
         uid = account(client, "alice")
         session_cookie = client.cookies[COOKIE]
         pic = upload(client)
-        assert client.get(API + "/photos/" + pic["id"] + "/file").headers["content-type"] == "image/png"
+        assert (
+            client.get(API + "/photos/" + pic["id"] + "/file").headers["content-type"]
+            == "image/png"
+        )
         assert client.get(API + "/photos?page=1&page_size=1").json()["items"][0]["user_id"] == uid
         assert client.get(API + "/photos?page=0").json()["error"]["code"] == "VALIDATION_ERROR"
         assert client.post(API + "/auth/logout").status_code == 200
@@ -162,22 +176,29 @@ def test_auth_origin_csrf_session_and_ownership(config):
 def test_upload_checks_and_exif(config):
     with TestClient(create_app(config)) as client:
         account(client, "alice")
-        assert client.post(API + "/photos", files={"file": ("fake.jpg", b"fake")}).status_code == 422
         assert (
-            client.post(API + "/photos", files={"file": ("big.jpg", b"z" * (20 * 1024**2 + 1))}).status_code
+            client.post(API + "/photos", files={"file": ("fake.jpg", b"fake")}).status_code == 422
+        )
+        assert (
+            client.post(
+                API + "/photos", files={"file": ("big.jpg", b"z" * (20 * 1024**2 + 1))}
+            ).status_code
             == 413
         )
         large = io.BytesIO()
         Image.new("1", (6400, 6400)).save(large, "PNG")
         assert (
-            client.post(API + "/photos", files={"file": ("big.png", large.getvalue())}).status_code == 413
+            client.post(API + "/photos", files={"file": ("big.png", large.getvalue())}).status_code
+            == 413
         )
         rotated = io.BytesIO()
         exif = Image.Exif()
         exif[274] = 6
         exif[34853] = {1: "N"}
         Image.new("RGB", (16, 24)).save(rotated, "JPEG", exif=exif)
-        new = client.post(API + "/photos", files={"file": ("orientation.jpg", rotated.getvalue())}).json()
+        new = client.post(
+            API + "/photos", files={"file": ("orientation.jpg", rotated.getvalue())}
+        ).json()
         assert (new["width"], new["height"]) == (24, 16)
         decoded = Image.open(io.BytesIO(client.get(API + "/photos/" + new["id"] + "/file").content))
         assert not decoded.getexif()
@@ -196,11 +217,15 @@ def test_idempotency_files_and_saved_work(config, monkeypatch, hivision_adapter)
         replay = post_job(c, payload, "make-one")
         assert replay.status_code == 200 and replay.json()["id"] == jid
         changed = post_job(c, body(pic["id"], width=301), "make-one")
-        assert changed.status_code == 409 and changed.json()["error"]["code"] == "IDEMPOTENCY_CONFLICT"
+        assert (
+            changed.status_code == 409 and changed.json()["error"]["code"] == "IDEMPOTENCY_CONFLICT"
+        )
         work = complete(c, jid)["works"][0]["id"]
         saved = c.post(f"{API}/works/{work}/save-as-photo").json()
         with app.state.engine.connect() as conn:
-            path = config.data / conn.scalar(select(files.c.path).where(files.c.id == saved["file_id"]))
+            path = config.data / conn.scalar(
+                select(files.c.path).where(files.c.id == saved["file_id"])
+            )
         account(c, "bob")
         assert c.get(f"{API}/works/{work}/file").status_code == 404
         assert c.delete(f"{API}/works/{work}").status_code == 404
@@ -216,7 +241,9 @@ def test_idempotency_files_and_saved_work(config, monkeypatch, hivision_adapter)
         assert post_job(c, payload, "make-one").status_code == 410
 
 
-def test_deleted_running_attempt_cannot_publish_to_other_account(config, monkeypatch, hivision_adapter):
+def test_deleted_running_attempt_cannot_publish_to_other_account(
+    config, monkeypatch, hivision_adapter
+):
     started, release = threading.Event(), threading.Event()
 
     def delayed(person, directory, params):
@@ -240,7 +267,9 @@ def test_deleted_running_attempt_cannot_publish_to_other_account(config, monkeyp
             release.set()
         done = complete(c, new)
         idx = done["works"][0]["id"]
-        assert Image.open(io.BytesIO(c.get(f"{API}/works/{idx}/file").content)).getpixel((0, 0)) == (
+        assert Image.open(io.BytesIO(c.get(f"{API}/works/{idx}/file").content)).getpixel(
+            (0, 0)
+        ) == (
             0,
             0,
             255,
@@ -257,7 +286,13 @@ def test_gpu_contract_templates_and_admin(config):
         assert req.headers["authorization"] == "Bearer internal-secret"
         if req.url.path == "/internal/health":
             return httpx.Response(
-                200, json={"status": "ok", "model_loaded": False, "device": "cuda", "busy": False}
+                200,
+                json={
+                    "status": "ok",
+                    "model_loaded": False,
+                    "device": "cuda",
+                    "busy": False,
+                },
             )
         if req.method == "POST":
             import json
@@ -341,13 +376,23 @@ def cloud(monkeypatch):
         assert refs and all(ref.startswith("data:image/jpeg;base64,") for ref in refs)
         if flags["unknown"]:
             raise httpx.ReadTimeout("Accepted without a response")
-        return {"task_id": "remote-" + str(counts["post"]), "request_id": "request", "raw": {}}
+        return {
+            "task_id": "remote-" + str(counts["post"]),
+            "request_id": "request",
+            "raw": {},
+        }
 
     async def poll(client, host, key, tid):
         assert tid.startswith("remote-")
         counts["poll"] += 1
         if not flags["ready"]:
-            return {"status": "RUNNING", "image_urls": [], "usage": {}, "error": None, "raw": {}}
+            return {
+                "status": "RUNNING",
+                "image_urls": [],
+                "usage": {},
+                "error": None,
+                "raw": {},
+            }
         return {
             "status": "SUCCEEDED",
             "image_urls": ["https://img.invalid/image"],
@@ -368,14 +413,20 @@ def cloud(monkeypatch):
         ("poll_portrait", poll),
         ("download_portrait_image", download),
         ("preprocess_reference_image", preprocess),
-        ("estimate_portrait_microyuan", lambda inputs, outputs: inputs * 20000 + outputs * 180000),
+        (
+            "estimate_portrait_microyuan",
+            lambda inputs, outputs: inputs * 20000 + outputs * 180000,
+        ),
     ]:
         monkeypatch.setattr(qwen_provider, name, fn, raising=False)
     return counts, flags
 
 
 def portrait(pid, n=1):
-    return dict(body(pid, "portrait", prompt="soft lighting", n=n), consent_version=CONSENT_VERSION)
+    return dict(
+        body(pid, "portrait", prompt="soft lighting", n=n),
+        consent_version=CONSENT_VERSION,
+    )
 
 
 def test_portrait_resume_partial_download_and_budget(config, cloud):
@@ -403,7 +454,11 @@ def test_portrait_resume_partial_download_and_budget(config, cloud):
         assert counts["post"] == 1 and counts["download"] == 2
         account(c, "admin", login=True)
         usage = c.get(API + "/admin/usage").json()
-        assert (usage["total"], usage["reserved_microyuan"], usage["settled_microyuan"]) == (1, 0, 200000)
+        assert (
+            usage["total"],
+            usage["reserved_microyuan"],
+            usage["settled_microyuan"],
+        ) == (1, 0, 200000)
         assert usage["items"][0]["model"] == "qwen-image-3.0"
 
 
@@ -464,9 +519,15 @@ def test_known_crash_window_queued_recovery_and_development_mock(config, cloud):
     # Reconstruct the durable states left by a stop between POST and persisting its ID,
     # and by a stop before dispatch. Recovery must never submit the paid row again.
     with sqlite3.connect(config.data / "jingjian.sqlite3") as conn:
-        conn.execute("UPDATE jobs SET step='submitting',external_task_id=NULL WHERE id=?", (paid,))
+        conn.execute(
+            "UPDATE jobs SET step='submitting',external_task_id=NULL WHERE id=?",
+            (paid,),
+        )
         conn.execute("DELETE FROM works WHERE job_id=?", (jid,))
-        conn.execute("UPDATE jobs SET status='queued',step='queued',attempt_id=NULL WHERE id=?", (jid,))
+        conn.execute(
+            "UPDATE jobs SET status='queued',step='queued',attempt_id=NULL WHERE id=?",
+            (jid,),
+        )
     with TestClient(create_app(config)) as c:
         account(c, "alice", login=True)
         complete(c, paid, "unknown")
@@ -477,12 +538,22 @@ def test_known_crash_window_queued_recovery_and_development_mock(config, cloud):
 def test_alembic_empty_database_and_generated_admin(config, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(config.data))
     subprocess.run(
-        [sys.executable, "-m", "alembic", "-c", str(BACKEND / "alembic.ini"), "upgrade", "head"],
+        [
+            sys.executable,
+            "-m",
+            "alembic",
+            "-c",
+            str(BACKEND / "alembic.ini"),
+            "upgrade",
+            "head",
+        ],
         cwd=BACKEND.parent,
         check=True,
     )
     with sqlite3.connect(config.data / "jingjian.sqlite3") as conn:
-        assert {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")} == {
+        assert {
+            row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        } == {
             "users",
             "sessions",
             "files",
@@ -497,7 +568,11 @@ def test_alembic_empty_database_and_generated_admin(config, monkeypatch):
     app = create_app(replace(config, admin_password=""))
     with TestClient(app) as c:
         with app.state.engine.connect() as conn:
-            for key, value in [("journal_mode", "wal"), ("foreign_keys", 1), ("busy_timeout", 5000)]:
+            for key, value in [
+                ("journal_mode", "wal"),
+                ("foreign_keys", 1),
+                ("busy_timeout", 5000),
+            ]:
                 assert conn.exec_driver_sql("PRAGMA " + key).scalar() == value
         name, password = (config.data / "secrets/admin-init.txt").read_text().splitlines()
         token = c.get(API + "/auth/session").json()["csrf_token"]
@@ -522,10 +597,14 @@ def test_real_qwen_provider_with_offline_http_and_partial_file_failure(config):
             content = data["input"]["messages"][0]["content"]
             assert len([part for part in content if "image" in part]) == 3
             assert all(
-                part["image"].startswith("data:image/jpeg;base64,") for part in content if "image" in part
+                part["image"].startswith("data:image/jpeg;base64,")
+                for part in content
+                if "image" in part
             )
             assert req.headers["x-dashscope-async"] == "enable" and data["parameters"]["n"] == 2
-            return httpx.Response(200, json={"output": {"task_id": "paid1"}, "request_id": "receipt"})
+            return httpx.Response(
+                200, json={"output": {"task_id": "paid1"}, "request_id": "receipt"}
+            )
         if req.url.path == "/api/v1/tasks/paid1":
             return httpx.Response(
                 200,
@@ -570,6 +649,114 @@ def test_real_qwen_provider_with_offline_http_and_partial_file_failure(config):
         account(c, "admin", login=True)
         assert c.get(API + "/admin/usage").json()["settled_microyuan"] == 420000
     assert calls.count(("POST", "/api/v1/services/aigc/image-generation/generation")) == 1
+
+
+@pytest.mark.parametrize(
+    "template_id",
+    [
+        "4ca523c2-1c89-45c0-bbd3-7bcc1a331010",
+        "4ca523c2-1c89-45c0-bbd3-7bcc1a331011",
+        "4ca523c2-1c89-45c0-bbd3-7bcc1a331012",
+        "4ca523c2-1c89-45c0-bbd3-7bcc1a331013",
+    ],
+)
+def test_source_file_style_initialization_and_automatic_input(config, template_id):
+    import base64
+    import json
+
+    root = BACKEND.parent
+    manifest = json.loads((root / "assets/manifest.json").read_text("utf-8"))
+    template = next(item for item in manifest["templates"] if item["id"] == template_id)
+    style_asset = next(
+        item for item in manifest["assets"] if item["id"] == template["asset_file_id"]
+    )
+    submissions = []
+
+    def cloud_http(request):
+        if request.method == "POST":
+            payload = json.loads(request.content)
+            submissions.append(payload)
+            content = payload["input"]["messages"][0]["content"]
+            person, style = [part["image"] for part in content if "image" in part]
+            for uri, size in (
+                (person, (24, 32)),
+                (style, (style_asset["width"], style_asset["height"])),
+            ):
+                with Image.open(io.BytesIO(base64.b64decode(uri.split(",", 1)[1]))) as image:
+                    image.load()
+                    assert image.format == "JPEG" and image.size == size
+                    assert not image.getexif()
+            assert content[-1]["text"] == template["params"]["prompt"]
+            assert content[-1]["text"].startswith("【严格多图角色分配】图1为唯一目标人物")
+            assert payload["parameters"]["size"] == "768*1024"
+            assert payload["parameters"]["n"] == 1
+            assert payload["parameters"]["negative_prompt"] == template["params"]["negative_prompt"]
+            return httpx.Response(
+                200, json={"output": {"task_id": "dual-input"}, "request_id": "offline"}
+            )
+        if request.url.path == "/api/v1/tasks/dual-input":
+            return httpx.Response(
+                200,
+                json={
+                    "output": {
+                        "task_status": "SUCCEEDED",
+                        "results": [{"url": "https://img.invalid/style.png"}],
+                    },
+                    "usage": {"input_image_count": 2, "output_image_count": 1},
+                },
+            )
+        assert str(request.url) == "https://img.invalid/style.png"
+        return httpx.Response(200, content=image_bytes())
+
+    app = create_app(config, transport=httpx.MockTransport(cloud_http))
+    with TestClient(app) as client:
+        with app.state.engine.connect() as conn:
+            for asset in manifest["assets"]:
+                row = conn.execute(select(files).where(files.c.id == asset["id"])).mappings().one()
+                copied = config.data / row["path"]
+                assert row["mime_type"] == asset.get("mime_type", "image/png")
+                assert (row["width"], row["height"]) == (
+                    asset["width"],
+                    asset["height"],
+                )
+                assert row["size_bytes"] == copied.stat().st_size
+                if "source_file" in asset:
+                    assert copied.read_bytes() == (root / asset["source_file"]).read_bytes()
+                    with Image.open(copied) as image:
+                        assert image.format == "JPEG" and max(image.size) == 1024
+                        assert not image.getexif()
+                else:
+                    assert copied.read_bytes() == base64.b64decode(asset["png_base64"])
+
+        account(client, "alice")
+        photo = upload(client)
+        response = post_job(
+            client,
+            {
+                "type": "portrait",
+                "inputs": [{"role": "person", "photo_id": photo["id"]}],
+                "template_id": template_id,
+                "consent_version": CONSENT_VERSION,
+            },
+            "builtin-style",
+        )
+        assert response.status_code == 202
+        jid = response.json()["id"]
+        assert complete(client, jid)["output_count"] == 1
+        with app.state.engine.connect() as conn:
+            inputs = conn.execute(
+                select(job_inputs.c.role, job_inputs.c.file_id, job_inputs.c.position)
+                .where(job_inputs.c.job_id == jid)
+                .order_by(job_inputs.c.position)
+            ).all()
+        assert inputs == [
+            ("person", photo["file_id"], 0),
+            ("style", style_asset["id"], 1),
+        ]
+        account(client, "admin", login=True)
+        usage = client.get(API + "/admin/usage").json()
+        assert usage["reserved_microyuan"] == 0 and usage["settled_microyuan"] == 220_000
+    assert len(submissions) == 1
 
 
 def test_closed_portrait_and_concurrent_idempotency(config, cloud):
@@ -648,4 +835,6 @@ def test_origin_preflight_and_admin_routes(config):
         assert preflight.headers["access-control-allow-origin"] == ORIGIN
         assert preflight.headers["access-control-allow-credentials"] == "true"
         headers["Origin"] = "https://unlisted.invalid"
-        assert "access-control-allow-origin" not in c.options(API + "/jobs", headers=headers).headers
+        assert (
+            "access-control-allow-origin" not in c.options(API + "/jobs", headers=headers).headers
+        )

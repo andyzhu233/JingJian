@@ -1,6 +1,7 @@
 import base64
 import json
 import secrets
+import shutil
 from contextlib import contextmanager
 
 from alembic import command
@@ -52,7 +53,9 @@ def initialize(engine, settings):
             password = settings.admin_password or secrets.token_urlsafe(24)
             conn.execute(
                 users.insert().values(
-                    username="admin", password_hash=passwords.hash(password), is_admin=True
+                    username="admin",
+                    password_hash=passwords.hash(password),
+                    is_admin=True,
                 )
             )
             if not settings.admin_password:
@@ -64,12 +67,15 @@ def initialize(engine, settings):
                 continue
             path = data / asset["path"]
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(base64.b64decode(asset["png_base64"]))
+            if "source_file" in asset:
+                shutil.copyfile(ROOT / asset["source_file"], path)
+            else:
+                path.write_bytes(base64.b64decode(asset["png_base64"]))
             conn.execute(
                 files.insert().values(
                     id=asset["id"],
                     path=asset["path"],
-                    mime_type="image/png",
+                    mime_type=asset.get("mime_type", "image/png"),
                     width=asset["width"],
                     height=asset["height"],
                     size_bytes=path.stat().st_size,
@@ -85,7 +91,9 @@ def paginate(conn, query, page, page_size):
     return {
         "items": [
             dict(row)
-            for row in conn.execute(query.limit(page_size).offset((page - 1) * page_size)).mappings()
+            for row in conn.execute(
+                query.limit(page_size).offset((page - 1) * page_size)
+            ).mappings()
         ],
         "total": total,
         "page": page,
