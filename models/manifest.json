@@ -168,5 +168,75 @@
         }
       ]
     }
-  ]
+  ],
+  "hivision_source": {
+    "id": "hivision-source",
+    "local_directory": "models/hivision/source",
+    "revision": "5c191e2577f14755a69d9df6db415fab23aca484",
+    "download_url": "https://codeload.github.com/Zeyi-Lin/HivisionIDPhotos/zip/5c191e2577f14755a69d9df6db415fab23aca484",
+    "archive_sha256": "213db96308ca416a7dbec3866a8ab9efd3b45acbd4750e5dc3d167b9fde5fd4b",
+    "archive_size_bytes": 13336357,
+    "files": {
+      "LICENSE": "283ea6cc2997a1a70da0049e09adf9317bb60ca1b51279b65196b83a69e1996b",
+      "hivision/__init__.py": "fbbc8d5b4b7dbaba6c4ff2ee5d2fa5034324aec429dfe6f3c8779568df3dea14",
+      "hivision/creator/__init__.py": "f3c8c5881889926c4f436d08e0f2ab9a261f9e2ea168fe9bd1149f212bdc589c",
+      "hivision/creator/choose_handler.py": "11b2c39fe9f217c25dfa5486a576a9a4132b1619e0b3a1fd570fd220d024e852",
+      "hivision/creator/context.py": "27c0272eef3e9db33ea48cc17fdf650568f692f125b4c611c5b0dea6f40c1d97",
+      "hivision/creator/face_detector.py": "fc7218fb5a93be2151f969dd24ad55cbc1adfc4c31f38369e5bf98c0d5887390",
+      "hivision/creator/human_matting.py": "33801aad55fefdeda0c730c8be7c8fbf57675d632d8b31f1f2ea77e4b3267ba4",
+      "hivision/creator/layout_calculator.py": "45da6331e89bff0ef0ec105dfcc37d3f50353be536b705efbdef14769fa49ddd",
+      "hivision/creator/move_image.py": "2d175d7382ce55da5bb721eb0d9ab44433b7458894d1cc890975887a56ee58db",
+      "hivision/creator/photo_adjuster.py": "82495e800771ed1b47a402469fc809474fb6fcc1dc6243dfa52a5a8019b9db4c",
+      "hivision/creator/retinaface/__init__.py": "05ed2cab6b3d0da13bf596c06d5f544c3f08aac392158d400ff5d407cc98d1aa",
+      "hivision/creator/retinaface/box_utils.py": "42c502ec647e78c24c9beb568160c1a94954493f6a81cb94d7d38eb39d929486",
+      "hivision/creator/retinaface/inference.py": "174d6a942a020fd4a287d4cf4a88b21d17415e0c291dbcc76b56ceaf4bc8a6f4",
+      "hivision/creator/retinaface/prior_box.py": "22b876dab9c30773bafbf0ddcc74f681d7274d214214d6382766e5545445394b",
+      "hivision/creator/retinaface/weights/.gitkeep": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "hivision/creator/rotation_adjust.py": "60ba2d5b1cd2d9bc1386101de8d405558276257d7c631401de7744be685b6d61",
+      "hivision/creator/tensor2numpy.py": "a568aa77b4920d22a9f480b547d629d359174b2118dde92dd232719c27e24993",
+      "hivision/creator/utils.py": "45665e00741e61278448c6dba0c49d9495bf3128b2a3ab9c719c34ddeb78b646",
+      "hivision/creator/weights/.gitkeep": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "hivision/error.py": "14e591978d6b8c7d369ef57055cc34f64b8f8910f179f2ef15706402acfe7e39",
+      "hivision/plugin/beauty/__init__.py": "77ff791f8e562d93215a0ec50f0404f28aeb4a95d628489e3b87cc3902a62f35",
+      "hivision/plugin/beauty/base_adjust.py": "b49763bbe3ada4cc680f67fdd07a2ba2937f8cfeea89d511354ec0a6b6ab3c90",
+      "hivision/plugin/beauty/beauty_tools.py": "b5dedc7d9c996cfa0dc17ecf033a05936c3c86698aa98ba066192b2c09f3109b",
+      "hivision/plugin/beauty/grind_skin.py": "d48afc6d551c4ef548b3192f5856d1d79faf13c7cc12b38920add420e44ffd7e",
+      "hivision/plugin/beauty/handler.py": "3977e8c35524d5c7089d8cc818136cf03ac583f03ef0e2549dc1be95a9def06c",
+      "hivision/plugin/beauty/lut/lut_origin.png": "ada593c093aeed581789631acc8e4ffc555f5bd59c15ecb3969f829eeaaa4b6c",
+      "hivision/plugin/beauty/thin_face.py": "e119ad4866a64858af4f8977ace495a449fb3c3ee3a406a73874bb4461f4f92a",
+      "hivision/plugin/beauty/whitening.py": "60808d5ed91c0bff874a1e6c9bb8b582d66d6c2fffcc012b9c10d5ee3af88d09",
+      "hivision/plugin/font/.gitkeep": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "hivision/plugin/font/青鸟华光简琥珀.ttf": "d56e625f65cd5c73485e31831a46c612a0b680d2db103886527086fef3d74256",
+      "hivision/plugin/template/assets/template_1.png": "faccd7191d670768aa9cd360ba5a12d88e0ef2f872cdd880cf1232db67f9028c",
+      "hivision/plugin/template/assets/template_2.png": "b6010a8f09f2647a1f2b2a527b345f2ecc4c2f5cbd234a6d51b62158c296fdc5",
+      "hivision/plugin/template/assets/template_config.json": "ca4d8d7a99a8c35204aa1617b559a8cce2eaba39031f4bb9337a9a14b1991d14",
+      "hivision/plugin/template/template_calculator.py": "6d4bab7e250c683ca759890ff1fccf45cd6ef76b463710c59082c7b912ded500",
+      "hivision/plugin/watermark.py": "d83625ec912d6dd4c2b84b753cfeba5e658426aa922bc19228d7c2d26d183f4a",
+      "hivision/utils.py": "e084449cc3a71287d18068ccb905b35fa669af0f1ab0ebb74d0dc0d7d258e7c6",
+      "LOCAL_CHANGES.txt": "18aa0afe1e6ffe64b1ad5b15c180558afdfdc8a283bc322ba821527b87e1f7ee",
+      "UPSTREAM_REVISION": "081b9773356643ccc2188db3db74cfd403f9373d846e9ebc36b86e54445272ef"
+    },
+    "local_changes": "Upstream: https://github.com/Zeyi-Lin/HivisionIDPhotos\nRevision: 5c191e2577f14755a69d9df6db415fab23aca484\n\nCPU smoke snapshot changes:\n- plugin/beauty/__init__.py: omit the eager BeautyTools export, which imports the Gradio grind_skin demo.\n- plugin/beauty/whitening.py: remove the Gradio import and standalone demo block.\nThe IDCreator, MODNet, MTCNN, cropping, and background composition algorithms are unchanged.\nNo Gradio, BiRefNet weights, PyTorch or CUDA dependencies are installed for this smoke test.\n",
+    "revision_file_text": "5c191e2577f14755a69d9df6db415fab23aca484\r\n"
+  },
+  "human_parser_metadata": {
+    "id": "human-parser-metadata",
+    "local_directory": "models/fashn-vton",
+    "revision": "1f80c34dbab321c5730dda5c3fea279fd3e97498",
+    "artifacts": [
+      {
+        "path": "hf-cache/hub/models--fashn-ai--fashn-human-parser/snapshots/1f80c34dbab321c5730dda5c3fea279fd3e97498/config.json",
+        "download_url": "https://huggingface.co/fashn-ai/fashn-human-parser/resolve/1f80c34dbab321c5730dda5c3fea279fd3e97498/config.json",
+        "size_bytes": 1654,
+        "sha256": "87bd5b66419dbfa7c02cfbeb94e292454863b1606c5df29526b19a6c1de70d9f"
+      },
+      {
+        "path": "hf-cache/hub/models--fashn-ai--fashn-human-parser/snapshots/1f80c34dbab321c5730dda5c3fea279fd3e97498/preprocessor_config.json",
+        "download_url": "https://huggingface.co/fashn-ai/fashn-human-parser/resolve/1f80c34dbab321c5730dda5c3fea279fd3e97498/preprocessor_config.json",
+        "size_bytes": 340,
+        "sha256": "54007eb4cedae02565c4f035750aeebe3ddc53d36ab575e8534615623e6b6225"
+      }
+    ],
+    "ref_path": "hf-cache/hub/models--fashn-ai--fashn-human-parser/refs/main"
+  }
 }
