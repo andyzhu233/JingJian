@@ -1,6 +1,6 @@
 # 验证与 Windows 部署脚本
 
-四个运维脚本兼容 Windows PowerShell 5.1，保存为 UTF-8 BOM；可从任意工作目录调用。脚本不执行 Git 命令，不下载模型，也不生成假密钥。业务与模型验收边界见 [V1.1 基线](../docs/baseline-v1.1.md)。
+四个运维脚本兼容 Windows PowerShell 5.1，保存为 UTF-8 BOM；可从任意工作目录调用。已完成原生 Windows 真实双进程启停、doctor 体检与退出清理验证。脚本不执行 Git 命令，不下载模型，也不生成假密钥。业务边界见 [V1.1 基线](../docs/baseline-v1.1.md)，配置、Mock 联调及 E2E 复测见 [开发指南](../docs/development.md)。
 
 ## 使用顺序
 
@@ -9,7 +9,7 @@
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1
 # 仅在尚无 .env 时，手动复制并编辑，不能覆盖已有配置：
-Copy-Item .env.example .env
+if (-not (Test-Path -LiteralPath .env)) { Copy-Item .env.example .env }
 # 填写 APP_SECRET_KEY、INTERNAL_WORKER_TOKEN 等真实配置后：
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\start.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\doctor.ps1
@@ -39,8 +39,17 @@ setup 会同步依赖，可能访问依赖源；锁文件过期或同步失败�
 - `/health/live` 无需鉴权；`/internal/health` 使用 `.env` 的 `INTERNAL_WORKER_TOKEN` 作为 Bearer Token。启动超时或子进程提前退出会终止本次启动的进程、移除本次 PID 记录并抛出错误，详情保留在日志中。
 - APP_SECRET_KEY 与 INTERNAL_WORKER_TOKEN 必须填写；doctor 也检查 DATA_DIR、GPU_WORKER_URL 和两项预算配置。云写真配置未填写时给出提示，不能据此声称云端可用。
 
-doctor 不加载模型、不执行推理、不启动或停止服务，也不访问外部模型 API。服务未启动、`.env` 缺失或鉴权失败均会报告异常，不能把这些情况当作就绪。此交付只实测 Windows PowerShell 5.1 语法解析和 doctor，未执行 setup / start / stop 的完整部署验收。
+doctor 不加载模型、不执行推理、不启动或停止服务，也不访问外部模型 API。服务未启动、`.env` 缺失或鉴权失败均会报告异常。
+
+## 已完成的实际验证
+
+- 原生 Windows 双进程验收期间，start 启动两个服务，doctor 验证双环境、GPU、8/8 权重和两个健康端点，stop 完成进程退出与 PID 清理。
+- `data/e2e_test/outputs/e2e_summary.json` 留档 131 次真实 HTTP 校验、7 张真实成片、0 次付费云提交；cleanup 确认无残留服务 PID、8000/8002 监听或 PID 文件。
+- `data/m0/qwen_smoke_out/summary.json` 另记录云写真真实付费冒烟使用的 start / doctor / stop 闭环，未将其混入原 E2E 统计。
+- 四个脚本均已通过 Windows PowerShell 5.1 AST 语法检查；最新源码测试数量与复测准备步骤统一维护在开发指南。
+
+无 GPU 的前端 Mock 模式只启动主后端，不使用本页的双进程 start / doctor 流程，命令见开发指南。
 
 ## 已有 M0 冒烟入口
 
-保留已有 `smoke_hivision.py`、`smoke_fashn.py` 和 `smoke_formal_id.py`；本次不修改它们。用户照片、生成图片、原始日志和私密配置保留在被忽略的本地目录；公开验证记录需脱敏。冒烟通过不代表已完成基线中的连续稳定性、画质评分或付费恢复验收。
+已有 `smoke_hivision.py`、`smoke_fashn.py` 和 `smoke_formal_id.py` 分别用于 CPU 制证、GPU 试穿与正装串联；`e2e_live_test.py` 执行真实双进程 HTTP 验收。用户照片、生成图片、原始日志和私密配置保留在被忽略的本地目录，公开记录需脱敏；每类测试的前置条件与证据口径见开发指南。
