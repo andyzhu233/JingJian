@@ -1,13 +1,14 @@
 import httpx
 from fastapi import APIRouter, Depends, Request
-from sqlalchemy import select
+from fastapi.responses import FileResponse
+from sqlalchemy import or_, select
 
 from .. import qwen_provider
 from ..config import CONSENT_VERSION, id_photo_ready
 from ..db import paginate
-from ..models import templates
-from . import Page, PageSize
-from .auth import user_id
+from ..models import files, templates, users
+from . import Page, PageSize, not_found
+from .auth import admin_id, user_id
 
 router = APIRouter(prefix="/templates")
 
@@ -28,20 +29,31 @@ async def gpu_health(request):
     return result.json()
 
 
-@router.get("")
+@router.get("", responses={403: {"description": "仅管理员可查询已下架模板"}})
 async def listing(
     request: Request,
     type: str | None = None,
+    include_unavailable: bool = False,
     page: Page = 1,
     page_size: PageSize = 20,
     uid: str = Depends(user_id),
 ):
+    """默认只列出已上架模板。管理员可用 include_unavailable=true 包含已下架模板。
+
+    每项的 preview_url 为参考图预览路径，没有参考图时为 null。
+    """
     settings = request.app.state.settings
-    query = select(templates).where(templates.c.available.is_(True)).order_by(templates.c.id)
+    query = select(templates).order_by(templates.c.id)
+    if include_unavailable:
+        admin_id(request)
+    else:
+        query = query.where(templates.c.available.is_(True))
     if type is not None:
         query = query.where(templates.c.type == type)
     with request.app.state.engine.connect() as conn:
         result = paginate(conn, query, page, page_size)
+    for item in result["items"]:
+        item["preview_url"] = f"/api/v1/templates/{item['id']}/file" if item["asset_file_id"] else None
     gpu = await gpu_health(request)
     caps = {
         "id_photo": {"available": id_photo_ready(), "execution": "local"},
@@ -69,3 +81,29 @@ async def listing(
             "mock": True,
         }
     return dict(result, capabilities=caps)
+
+
+@router.get(
+    "/{tid}/file",
+    response_class=FileResponse,
+    responses={
+        200: {"content": {"image/*": {"schema": {"type": "string", "format": "binary"}}}},
+        404: {"description": "模板不存在、不可见或没有参考图"},
+    },
+)
+def preview(tid: str, request: Request, uid: str = Depends(user_id)):
+    is_admin = select(users.c.is_admin).where(users.c.id == uid).scalar_subquery()
+    query = (
+        select(files.c.path, files.c.mime_type)
+        .join(templates, templates.c.asset_file_id == files.c.id)
+        .where(templates.c.id == tid, or_(templates.c.available, is_admin))
+    )
+    with request.app.state.engine.connect() as conn:
+        file = conn.execute(query).one_or_none()
+    if file is None:
+        raise not_found()
+    return FileResponse(
+        request.app.state.settings.data / file.path,
+        media_type=file.mime_type,
+        headers={"Cache-Control": "private, no-store"},
+    )

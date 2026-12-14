@@ -53,7 +53,10 @@ class Input(Params):
 
 class JobRequest(Params):
     type: Literal["id_photo", "virtual_tryon", "portrait"]
-    inputs: list[Input] = Field(min_length=1, max_length=3)
+    inputs: list[Input] = Field(
+        description="带参考图的写真模板仅提交一张 person，模板图自动作为第二张。其他写真可提交 1–3 张参考图。",
+        json_schema_extra={"minItems": 1, "maxItems": 3},
+    )
     params: dict = Field(default_factory=dict)
     template_id: str | None = None
     consent_version: str | None = None
@@ -157,7 +160,7 @@ def submit(
         kind = body.type
         mock = kind in settings.mock_types
         params = body.params.copy()
-        inputs = [(item.role, owned(conn, photos, uid, item.photo_id)["file_id"]) for item in body.inputs]
+        asset_file_id = None
         if body.template_id:
             expected = {"id_photo": "id_photo", "virtual_tryon": "garment", "portrait": "portrait_style"}[
                 kind
@@ -178,18 +181,22 @@ def submit(
             if kind == "portrait" and "prompt" in params and template["params"].get("prompt"):
                 params["prompt"] = template["params"]["prompt"] + "\n" + params["prompt"]
             params = {**template["params"], **params}
-            if template["asset_file_id"]:
-                inputs.append(
-                    ("garment" if kind == "virtual_tryon" else "style", template["asset_file_id"])
-                )
-        roles = sorted(role for role, _ in inputs)
+            asset_file_id = template["asset_file_id"]
+        roles = sorted(item.role for item in body.inputs)
         valid = {
-            "id_photo": roles == ["person"],
-            "virtual_tryon": roles == ["garment", "person"],
-            "portrait": len(roles) <= 3 and "person" in roles and "garment" not in roles,
+            "id_photo": roles == ["person"] and not asset_file_id,
+            "virtual_tryon": roles == (["person"] if asset_file_id else ["garment", "person"]),
+            "portrait": (
+                roles == ["person"]
+                if asset_file_id
+                else len(roles) <= 3 and "person" in roles and "garment" not in roles
+            ),
         }
         if not valid[kind]:
             raise problem(422, "INVALID_INPUTS", "输入图片角色或数量不符合任务要求", "inputs")
+        inputs = [(item.role, owned(conn, photos, uid, item.photo_id)["file_id"]) for item in body.inputs]
+        if asset_file_id:
+            inputs.append(("garment" if kind == "virtual_tryon" else "style", asset_file_id))
         schema = {"id_photo": IDParams, "virtual_tryon": TryOnParams, "portrait": PortraitParams}[kind]
         try:
             params = schema.model_validate(params).model_dump()

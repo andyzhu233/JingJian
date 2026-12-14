@@ -279,6 +279,46 @@ def test_deleted_running_attempt_cannot_publish_to_other_account(
         assert not list((config.data / "works" / a).glob("*"))
 
 
+def test_template_visibility_and_preview(config):
+    app = create_app(replace(config, worker_token=""))
+    with TestClient(app) as c:
+        account(c, "alice")
+        catalog = API + "/templates?type=portrait_style"
+        all_styles = catalog + "&include_unavailable=true"
+        denied = c.get(all_styles)
+        assert denied.status_code == 403 and denied.json()["error"]["code"] == "FORBIDDEN"
+
+        styles = c.get(catalog).json()["items"]
+        plain = next(t for t in styles if not t["asset_file_id"])
+        assert plain["preview_url"] is None
+        assert c.get(f"{API}/templates/{plain['id']}/file").status_code == 404
+        assert c.get(f"{API}/templates/missing/file").status_code == 404
+
+        style = next(t for t in styles if t["asset_file_id"])
+        url = style["preview_url"]
+        assert url == f"{API}/templates/{style['id']}/file"
+        with app.state.engine.connect() as conn:
+            path, mime = conn.execute(
+                select(files.c.path, files.c.mime_type).where(files.c.id == style["asset_file_id"])
+            ).one()
+        preview = c.get(url)
+        assert preview.status_code == 200 and preview.headers["content-type"] == mime
+        assert preview.content == (config.data / path).read_bytes()
+
+        account(c, "admin", login=True)
+        availability = f"{API}/admin/templates/{style['id']}/availability"
+        assert c.patch(availability, json={"available": False}).status_code == 200
+        visible = [t for t in styles if t != style]
+        assert c.get(catalog).json()["items"] == visible
+        style["available"] = False
+        assert c.get(all_styles).json()["items"] == styles
+        assert c.get(url).content == preview.content
+
+        account(c, "alice", login=True)
+        assert c.get(catalog).json()["items"] == visible
+        assert c.get(url).status_code == 404
+
+
 def test_gpu_contract_templates_and_admin(config):
     posted = []
 
@@ -427,6 +467,29 @@ def portrait(pid, n=1):
         body(pid, "portrait", prompt="soft lighting", n=n),
         consent_version=CONSENT_VERSION,
     )
+
+
+def test_portrait_template_input_roles_and_count(config):
+    config = replace(config, worker_token="", mock_types=frozenset({"portrait"}))
+    with TestClient(create_app(config)) as c:
+        account(c, "alice")
+        styles = c.get(API + "/templates?type=portrait_style").json()["items"]
+        dual = next(t["id"] for t in styles if t["asset_file_id"])
+        plain = next(t["id"] for t in styles if not t["asset_file_id"])
+        payload = portrait(upload(c)["id"])
+        person = payload["inputs"][0]
+        style = {"role": "style", "photo_id": upload(c, "red")["id"]}
+        for inputs in ([], [style], [person, person], [person, style], [person] * 4):
+            invalid = dict(payload, template_id=dual, inputs=inputs)
+            response = post_job(c, invalid, "invalid")
+            assert response.status_code == 422 and response.json()["error"]["code"] == "INVALID_INPUTS"
+
+        assert post_job(c, dict(payload, template_id=dual), "dual").status_code == 202
+        for template_id in (None, plain):
+            for count in (1, 2, 3):
+                inputs = [person] + [style] * (count - 1)
+                job = dict(payload, template_id=template_id, inputs=inputs)
+                assert post_job(c, job, f"{template_id}-{count}").status_code == 202
 
 
 def test_portrait_resume_partial_download_and_budget(config, cloud):

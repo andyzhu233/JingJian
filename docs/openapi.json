@@ -282,6 +282,7 @@
     "/api/v1/templates": {
       "get": {
         "summary": "Listing",
+        "description": "默认只列出已上架模板。管理员可用 include_unavailable=true 包含已下架模板。\n\n每项的 preview_url 为参考图预览路径，没有参考图时为 null。",
         "operationId": "listing_api_v1_templates_get",
         "parameters": [
           {
@@ -298,6 +299,16 @@
                 }
               ],
               "title": "Type"
+            }
+          },
+          {
+            "name": "include_unavailable",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Unavailable"
             }
           },
           {
@@ -332,6 +343,52 @@
                 "schema": {}
               }
             }
+          },
+          "403": {
+            "description": "仅管理员可查询已下架模板"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/templates/{tid}/file": {
+      "get": {
+        "summary": "Preview",
+        "operationId": "preview_api_v1_templates__tid__file_get",
+        "parameters": [
+          {
+            "name": "tid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "image/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "模板不存在、不可见或没有参考图"
           },
           "422": {
             "description": "Validation Error",
@@ -978,7 +1035,8 @@
             "type": "array",
             "maxItems": 3,
             "minItems": 1,
-            "title": "Inputs"
+            "title": "Inputs",
+            "description": "带参考图的写真模板仅提交一张 person，模板图自动作为第二张。其他写真可提交 1–3 张参考图。"
           },
           "params": {
             "additionalProperties": true,
