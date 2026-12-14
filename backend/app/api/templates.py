@@ -29,7 +29,12 @@ async def gpu_health(request):
     return result.json()
 
 
-@router.get("", responses={403: {"description": "仅管理员可查询已下架模板"}})
+@router.get(
+    "",
+    responses={
+        403: {"description": "FORBIDDEN，只有管理员可使用 include_unavailable=true"}
+    },
+)
 async def listing(
     request: Request,
     type: str | None = None,
@@ -40,7 +45,7 @@ async def listing(
 ):
     """默认只列出已上架模板。管理员可用 include_unavailable=true 包含已下架模板。
 
-    每项的 preview_url 为参考图预览路径，没有参考图时为 null。
+    preview_url 为参考图的相对路径，没有参考图时为 null。预览请求需携带登录 Cookie。
     """
     settings = request.app.state.settings
     query = select(templates).order_by(templates.c.id)
@@ -92,6 +97,7 @@ async def listing(
     },
 )
 def preview(tid: str, request: Request, uid: str = Depends(user_id)):
+    """登录用户可预览已上架模板。下架模板仅管理员可预览，其他用户收到 404。"""
     is_admin = select(users.c.is_admin).where(users.c.id == uid).scalar_subquery()
     query = (
         select(files.c.path, files.c.mime_type)

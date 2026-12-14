@@ -282,6 +282,7 @@ def test_deleted_running_attempt_cannot_publish_to_other_account(
 def test_template_visibility_and_preview(config):
     app = create_app(replace(config, worker_token=""))
     with TestClient(app) as c:
+        assert c.get(f"{API}/templates/missing/file").status_code == 401
         account(c, "alice")
         catalog = API + "/templates?type=portrait_style"
         all_styles = catalog + "&include_unavailable=true"
@@ -289,6 +290,7 @@ def test_template_visibility_and_preview(config):
         assert denied.status_code == 403 and denied.json()["error"]["code"] == "FORBIDDEN"
 
         styles = c.get(catalog).json()["items"]
+        assert c.get(catalog + "&include_unavailable=false").json()["items"] == styles
         plain = next(t for t in styles if not t["asset_file_id"])
         assert plain["preview_url"] is None
         assert c.get(f"{API}/templates/{plain['id']}/file").status_code == 404
@@ -304,19 +306,47 @@ def test_template_visibility_and_preview(config):
         preview = c.get(url)
         assert preview.status_code == 200 and preview.headers["content-type"] == mime
         assert preview.content == (config.data / path).read_bytes()
+        assert preview.headers["cache-control"] == "private, no-store"
+        with Image.open(io.BytesIO(preview.content)) as image:
+            image.load()
+            assert image.format == "JPEG"
+
+        garment = c.get(API + "/templates?type=garment").json()["items"][0]
+        png_preview = c.get(garment["preview_url"])
+        assert png_preview.status_code == 200
+        assert png_preview.headers["content-type"] == "image/png"
+        with Image.open(io.BytesIO(png_preview.content)) as image:
+            image.load()
+            assert image.format == "PNG"
 
         account(c, "admin", login=True)
         availability = f"{API}/admin/templates/{style['id']}/availability"
         assert c.patch(availability, json={"available": False}).status_code == 200
         visible = [t for t in styles if t != style]
         assert c.get(catalog).json()["items"] == visible
-        style["available"] = False
-        assert c.get(all_styles).json()["items"] == styles
-        assert c.get(url).content == preview.content
-
         account(c, "alice", login=True)
         assert c.get(catalog).json()["items"] == visible
         assert c.get(url).status_code == 404
+        denied = c.get(all_styles)
+        assert denied.status_code == 403 and denied.json()["error"]["code"] == "FORBIDDEN"
+
+        account(c, "admin", login=True)
+        refreshed = c.get(all_styles).json()
+        assert refreshed["total"] == len(styles)
+        hidden = next(t for t in refreshed["items"] if not t["available"])
+        assert hidden == dict(style, available=False)
+        page = c.get(all_styles + "&page_size=1").json()
+        assert page["total"] == len(styles) and len(page["items"]) == 1
+        hidden_preview = c.get(hidden["preview_url"])
+        assert hidden_preview.status_code == 200 and hidden_preview.content == preview.content
+        assert c.get(f"{API}/templates/{plain['id']}/file").status_code == 404
+        assert c.get(f"{API}/templates/missing/file").status_code == 404
+        restore = f"{API}/admin/templates/{hidden['id']}/availability"
+        assert c.patch(restore, json={"available": True}).status_code == 200
+
+        account(c, "alice", login=True)
+        assert c.get(catalog).json()["items"] == styles
+        assert c.get(url).content == preview.content
 
 
 def test_gpu_contract_templates_and_admin(config):
@@ -479,17 +509,38 @@ def test_portrait_template_input_roles_and_count(config):
         payload = portrait(upload(c)["id"])
         person = payload["inputs"][0]
         style = {"role": "style", "photo_id": upload(c, "red")["id"]}
-        for inputs in ([], [style], [person, person], [person, style], [person] * 4):
+        for inputs in (
+            [],
+            [style],
+            [person, person],
+            [person, style],
+            [style, person],
+            [person, person, style],
+            [person, style, style],
+            [person] * 3,
+            [person] * 4,
+        ):
             invalid = dict(payload, template_id=dual, inputs=inputs)
             response = post_job(c, invalid, "invalid")
-            assert response.status_code == 422 and response.json()["error"]["code"] == "INVALID_INPUTS"
+            assert (
+                response.status_code == 422
+                and response.json()["error"]["code"] == "INVALID_INPUTS"
+            )
 
+        assert c.get(API + "/jobs").json()["total"] == 0
         assert post_job(c, dict(payload, template_id=dual), "dual").status_code == 202
         for template_id in (None, plain):
             for count in (1, 2, 3):
                 inputs = [person] + [style] * (count - 1)
                 job = dict(payload, template_id=template_id, inputs=inputs)
                 assert post_job(c, job, f"{template_id}-{count}").status_code == 202
+                people = dict(payload, template_id=template_id, inputs=[person] * count)
+                assert post_job(c, people, f"{template_id}-people-{count}").status_code == 202
+            for count in (0, 4):
+                invalid = dict(payload, template_id=template_id, inputs=[person] * count)
+                response = post_job(c, invalid, f"{template_id}-invalid-{count}")
+                assert response.status_code == 422
+                assert response.json()["error"]["code"] == "INVALID_INPUTS"
 
 
 def test_portrait_resume_partial_download_and_budget(config, cloud):

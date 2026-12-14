@@ -54,7 +54,11 @@ class Input(Params):
 class JobRequest(Params):
     type: Literal["id_photo", "virtual_tryon", "portrait"]
     inputs: list[Input] = Field(
-        description="带参考图的写真模板仅提交一张 person，模板图自动作为第二张。其他写真可提交 1–3 张参考图。",
+        description=(
+            "写真模板带 asset_file_id 时只提交一张 person，服务端自动将模板图作为第二张 style。"
+            "其他写真可提交 1–3 张 person 或 style，至少含一张 person。"
+            "角色或数量不符时返回 422 INVALID_INPUTS。"
+        ),
         json_schema_extra={"minItems": 1, "maxItems": 3},
     )
     params: dict = Field(default_factory=dict)
