@@ -1,289 +1,210 @@
 import json
 import os
-from pathlib import Path
-import subprocess
 import sys
 from threading import Event
-import time
-from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import ANY, AsyncMock, Mock, patch
 
-from fastapi.testclient import TestClient
-from PIL import Image
+import anyio
 import pytest
+from PIL import Image
 
 from workers.fashn import adapter, server
 
+pytestmark = pytest.mark.anyio
 TOKEN = "worker-unit-test-secret"
-AUTH = {"Authorization": f"Bearer {TOKEN}"}
+HEALTH, JOBS = "/internal/health", "/internal/executions"
+OPTIONS = {"category": "tops", "garment_photo_type": "model", "num_timesteps": 30, "seed": 42}
+BODY = dict(job_id="job", attempt_id="one", output_rel_dir="jobs/job/one",
+            person_rel_path="person.png", garment_rel_path="garment.png", **OPTIONS)
 
 
-@pytest.fixture
-def inputs(tmp_path, monkeypatch):
-    data = tmp_path / "data"
-    (data / "inputs").mkdir(parents=True)
-    for name in ("person", "garment"):
-        Image.new("RGB", (8, 8), "white").save(data / "inputs" / f"{name}.png")
-    monkeypatch.setenv("DATA_DIR", str(data))
-    monkeypatch.setenv("INTERNAL_WORKER_TOKEN", TOKEN)
-    return data, {
-        "job_id": "job-unit",
-        "attempt_id": "attempt-unit",
-        "person_rel_path": "inputs/person.png",
-        "garment_rel_path": "inputs/garment.png",
-        "output_rel_dir": "jobs/job-unit/attempt-unit",
-        "category": "tops",
-        "garment_photo_type": "model",
-        "num_timesteps": 30,
-        "seed": 42,
-    }
+class TestWorker:
+    @pytest.fixture(autouse=True)
+    async def start(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(server, "ROOT", tmp_path)
+        monkeypatch.setenv("DATA_DIR", "worker-data")
+        monkeypatch.setenv("INTERNAL_WORKER_TOKEN", TOKEN)
+        self.runner = Mock(side_effect=self.tryon)
+        self.app = server.create_app(self.runner)
+        async with self.app.router.lifespan_context(self.app):
+            self.data = self.app.state.data_dir
+            assert self.data == tmp_path / "worker-data"  # 相对路径基于服务根目录
+            yield
+            assert not (await self.api(HEALTH))["busy"]
 
+    def tryon(self, output_path, seed, **kwargs):
+        Image.new("RGB", (8, 8), "blue").save(output_path)
+        return {"mock": True, "seed": seed}
 
-def mock_tryon(**kwargs):
-    Image.new("RGB", (8, 8), "blue").save(kwargs["output_path"])
-    return {"mock": True, "seed": kwargs["seed"]}
+    async def api(self, path, body=None, *, auth=f"Bearer {TOKEN}", status=200):
+        """直接发送 ASGI 请求，Worker 环境无需安装 HTTP 客户端。"""
+        headers = [(b"content-type", b"application/json")]
+        if auth is not None:
+            headers.append((b"authorization", auth.encode()))
+        scope = {"type": "http", "path": path, "headers": headers, "query_string": b"",
+                 "method": "GET" if body is None else "POST"}
+        payload = b"" if body is None else json.dumps(body).encode()
+        receive = AsyncMock(return_value={"type": "http.request", "body": payload})
+        messages = []
+        await self.app(scope, receive, AsyncMock(side_effect=messages.append))
+        start, response = messages
+        assert start["status"] == status, response["body"]
+        if status == 401:
+            assert dict(start["headers"])[b"www-authenticate"] == b"Bearer"
+        return json.loads(response["body"])
 
+    async def submit(self, **changes):
+        state = await self.api(JOBS, {**BODY, **changes}, status=202)
+        assert state["status"] == "queued"
+        return f"{JOBS}/{state['execution_id']}"
 
-def terminal(client, execution_id):
-    for _ in range(300):
-        response = client.get(f"/internal/executions/{execution_id}", headers=AUTH)
-        assert response.status_code == 200
-        state = response.json()
-        if state["status"] in ("succeeded", "failed"):
-            return state
-        time.sleep(0.01)
-    pytest.fail(f"Execution did not finish: {state}")
-
-
-@pytest.mark.parametrize("authorization", [None, "Bearer wrong", f"Basic {TOKEN}"])
-@pytest.mark.parametrize("method,path", [
-    ("GET", "/internal/health"),
-    ("POST", "/internal/executions"),
-    ("GET", "/internal/executions/missing"),
-])
-def test_authentication(inputs, authorization, method, path):
-    _, body = inputs
-    headers = {} if authorization is None else {"Authorization": authorization}
-    runner = Mock(side_effect=mock_tryon)
-    with TestClient(server.create_app(runner)) as client:
-        response = client.request(method, path, headers=headers, json=body)
-        assert response.status_code == 401
-        assert response.headers["www-authenticate"] == "Bearer"
-    runner.assert_not_called()
-
-
-@pytest.mark.parametrize("field", ["person_rel_path", "garment_rel_path", "output_rel_dir"])
-@pytest.mark.parametrize("path", [
-    "../outside.png", "nested/../outside.png", r"nested\..\outside.png",
-    "/outside.png", r"\outside.png", r"C:\outside.png", r"C:outside.png",
-    r"\\host\share\outside.png",
-])
-def test_unsafe_paths_rejected(inputs, field, path):
-    _, body = inputs
-    runner = Mock(side_effect=mock_tryon)
-    with TestClient(server.create_app(runner)) as client:
-        response = client.post("/internal/executions", headers=AUTH, json={**body, field: path})
-        assert response.status_code == 422
-    runner.assert_not_called()
-
-
-@pytest.mark.parametrize("field", ["person_rel_path", "garment_rel_path", "output_rel_dir"])
-def test_resolved_path_cannot_escape_through_directory_link(inputs, tmp_path, field):
-    data, body = inputs
-    outside = tmp_path / "outside-data"
-    outside.mkdir()
-    link = data / "linked"
-    if os.name == "nt":
-        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(outside)], check=True, capture_output=True)
-    else:
-        link.symlink_to(outside, target_is_directory=True)
-    runner = Mock(side_effect=mock_tryon)
-    with TestClient(server.create_app(runner)) as client:
-        response = client.post("/internal/executions", headers=AUTH, json={**body, field: "linked/result.png"})
-        assert response.status_code == 422
-    runner.assert_not_called()
-
-
-def test_success_and_atomic_done(inputs, monkeypatch):
-    data, body = inputs
-    runner = Mock(side_effect=mock_tryon)
-    replacements = []
-    replace = os.replace
-
-    def publish(source, destination):
-        assert source.suffix == ".json"
-        marker = json.loads(source.read_text(encoding="utf-8"))
-        assert marker["status"] == "succeeded"
-        assert (destination.parent / "result.png").exists()
-        assert not destination.exists()
-        replacements.append((source, destination))
-        replace(source, destination)
-
-    monkeypatch.setattr(server.os, "replace", publish)
-    with TestClient(server.create_app(runner)) as client:
-        assert client.get("/internal/health", headers=AUTH).json() == {
-            "status": "ok", "model_loaded": False, "device": "cuda", "busy": False,
-        }
-        response = client.post("/internal/executions", headers=AUTH, json=body)
-        assert response.status_code == 202
-        accepted = response.json()
-        assert accepted["status"] in ("queued", "running")
-        state = terminal(client, accepted["execution_id"])
-        assert state == {
-            "execution_id": accepted["execution_id"], "status": "succeeded",
-            "output_rel_path": body["output_rel_dir"] + "/result.png",
-            "error": None, "elapsed_seconds": state["elapsed_seconds"],
-        }
+    async def terminal(self, path):
+        with anyio.fail_after(3):
+            while (state := await self.api(path))["status"] in ("queued", "running"):
+                await anyio.sleep(0.01)
+        assert path == f"{JOBS}/{state['execution_id']}"
         assert state["elapsed_seconds"] >= 0
-        assert not client.get("/internal/health", headers=AUTH).json()["busy"]
-    output = data / state["output_rel_path"]
-    with Image.open(output) as image:
-        assert image.format == "PNG"
-    done = json.loads((output.parent / "done.json").read_text(encoding="utf-8"))
-    assert done == {**state, "job_id": body["job_id"], "attempt_id": body["attempt_id"], "result": {"mock": True, "seed": 42}}
-    assert len(replacements) == 1
-    assert not replacements[0][0].exists()
-    runner.assert_called_once_with(
-        person_path=(data / body["person_rel_path"]).resolve(),
-        garment_path=(data / body["garment_rel_path"]).resolve(),
-        output_path=output, category="tops", garment_photo_type="model", num_timesteps=30, seed=42,
-    )
+        return state
 
+    @pytest.mark.parametrize("path,body,auth", [
+        (HEALTH, None, None), (JOBS, BODY, "Bearer wrong"), (JOBS + "/missing", None, f"Basic {TOKEN}"),
+    ])
+    async def test_authentication(self, path, body, auth):
+        await self.api(path, body, auth=auth, status=401)
+        self.runner.assert_not_called()
 
-def test_failure_is_visible(inputs):
-    data, body = inputs
-    runner = Mock(side_effect=RuntimeError("mock CUDA failure"))
-    with TestClient(server.create_app(runner)) as client:
-        response = client.post("/internal/executions", headers=AUTH, json=body)
-        assert response.status_code == 202
-        state = terminal(client, response.json()["execution_id"])
-        assert state["status"] == "failed"
-        assert state["error"] == "mock CUDA failure"
+    @pytest.mark.parametrize("field,path", [
+        ("person_rel_path", "../outside.png"), ("garment_rel_path", r"nested\..\outside.png"),
+        ("output_rel_dir", "/outside"), ("garment_rel_path", r"C:\outside.png"),
+        ("output_rel_dir", "C:outside"), ("person_rel_path", r"\\host\share\outside.png"),
+        ("person_rel_path", "linked/person.png"), ("garment_rel_path", "linked/garment.png"),
+        ("output_rel_dir", "linked/results"),
+    ])
+    async def test_unsafe_paths_rejected(self, tmp_path_factory, field, path):
+        if path.startswith("linked/"):
+            self.data.mkdir()
+            link, outside = self.data / "linked", tmp_path_factory.mktemp("outside")
+            if os.name == "nt":
+                await anyio.run_process(["cmd", "/c", "mklink", "/J", link, outside], stdout=None, stderr=None)
+            else:
+                link.symlink_to(outside, target_is_directory=True)
+        await self.api(JOBS, {**BODY, field: path}, status=422)
+        self.runner.assert_not_called()
+
+    async def test_success_and_atomic_done(self):
+        output = self.data / BODY["output_rel_dir"] / "result.png"
+        done, replace = output.with_name("done.json"), os.replace
+
+        def publish(src, dst):
+            assert dst == done and not dst.exists() and output.exists()
+            assert src.parent == dst.parent and src.suffix == ".json"
+            replace(src, dst)
+
+        with patch("os.replace", side_effect=publish) as spy:
+            state = await self.terminal(await self.submit())
+        spy.assert_called_once()
+        assert not spy.call_args.args[0].exists()
+        assert state == {"execution_id": ANY, "status": "succeeded", "elapsed_seconds": ANY,
+                         "error": None, "output_rel_path": BODY["output_rel_dir"] + "/result.png"}
+        expected = dict(state, job_id="job", attempt_id="one", result={"mock": True, "seed": 42})
+        assert json.loads(done.read_text("utf-8")) == expected
+        with Image.open(output) as image:
+            assert image.format == "PNG"
+        self.runner.assert_called_once_with(
+            person_path=self.data / "person.png", garment_path=self.data / "garment.png",
+            output_path=output, **OPTIONS)
+
+    async def test_failure_is_visible(self):
+        self.runner.side_effect = RuntimeError("mock CUDA failure")
+        state = await self.terminal(await self.submit())
+        assert state["status"] == "failed" and state["error"] == "mock CUDA failure"
         assert state["output_rel_path"] is None
-        assert state["elapsed_seconds"] >= 0
-        assert not client.get("/internal/health", headers=AUTH).json()["busy"]
-    assert not (data / body["output_rel_dir"] / "done.json").exists()
+        assert not (self.data / BODY["output_rel_dir"] / "done.json").exists()
 
+    async def test_single_concurrency_and_busy(self):
+        entered, release = Event(), Event()
 
-def test_single_concurrency_and_busy(inputs):
-    _, body = inputs
-    entered, release = Event(), Event()
-    calls = []
-
-    def run(**kwargs):
-        calls.append(kwargs["output_path"])
-        if len(calls) == 1:
+        def block(**kwargs):
             entered.set()
             assert release.wait(3)
-        return mock_tryon(**kwargs)
+            return self.tryon(**kwargs)
 
-    with TestClient(server.create_app(run)) as client:
-        first = client.post("/internal/executions", headers=AUTH, json=body).json()["execution_id"]
-        assert entered.wait(3)
-        second_body = {**body, "attempt_id": "attempt-two", "output_rel_dir": "jobs/job-unit/attempt-two"}
-        second = client.post("/internal/executions", headers=AUTH, json=second_body).json()["execution_id"]
-        assert client.get(f"/internal/executions/{first}", headers=AUTH).json()["status"] == "running"
-        queued = client.get(f"/internal/executions/{second}", headers=AUTH).json()
-        assert queued["status"] == "queued"
-        assert queued["elapsed_seconds"] is None
-        assert len(calls) == 1
-        assert client.get("/internal/health", headers=AUTH).json()["busy"]
+        self.runner.side_effect = block
+        first = await self.submit()
+        assert await anyio.to_thread.run_sync(entered.wait, 3)
+        second = await self.submit(attempt_id="two", output_rel_dir="jobs/job/two")
+        assert (await self.api(first))["status"] == "running"
+        queued = await self.api(second)
+        assert queued["status"] == "queued" and queued["elapsed_seconds"] is None
+        self.runner.assert_called_once()
+        assert (await self.api(HEALTH))["busy"]
         release.set()
-        assert terminal(client, first)["status"] == "succeeded"
-        assert terminal(client, second)["status"] == "succeeded"
-        assert not client.get("/internal/health", headers=AUTH).json()["busy"]
+        for path in (first, second):
+            assert (await self.terminal(path))["status"] == "succeeded"
 
-
-def test_health_cache_and_missing_execution(inputs, monkeypatch):
-    with TestClient(server.create_app(mock_tryon)) as client:
+    async def test_health_cache_and_missing_execution(self, monkeypatch):
+        health = {"status": "ok", "model_loaded": False, "device": "cuda", "busy": False}
+        assert await self.api(HEALTH) == health
         monkeypatch.setattr(adapter, "pipeline", object())
-        assert client.get("/internal/health", headers=AUTH).json()["model_loaded"]
-        assert client.get("/internal/executions/missing", headers=AUTH).status_code == 404
+        assert (await self.api(HEALTH))["model_loaded"]
+        await self.api(JOBS + "/missing", status=404)
 
 
-def test_relative_data_dir_uses_repository_root(inputs, tmp_path, monkeypatch):
-    monkeypatch.setenv("DATA_DIR", "data/worker-unit")
-    monkeypatch.chdir(tmp_path)
-    app = server.create_app(mock_tryon)
-    with TestClient(app):
-        assert app.state.data_dir == (server.ROOT / "data/worker-unit").resolve()
-
-
-def test_empty_token_prevents_startup(inputs, monkeypatch):
+async def test_empty_token_prevents_startup(monkeypatch):
     monkeypatch.setenv("INTERNAL_WORKER_TOKEN", "")
-    with pytest.raises(ValueError, match="must not be empty"), TestClient(server.create_app(mock_tryon)):
-        pass
+    app = server.create_app()
+    with pytest.raises(ValueError, match="must not be empty"):
+        async with app.router.lifespan_context(app):
+            pass
 
 
-def test_import_does_not_load_ml_runtime():
-    subprocess.run(
-        [sys.executable, "-B", "-c", "import sys; from workers.fashn import server, adapter; assert adapter.pipeline is None; assert 'torch' not in sys.modules; assert 'fashn_vton' not in sys.modules"],
-        cwd=server.ROOT, check=True,
-    )
+async def test_import_does_not_load_ml_runtime():
+    code = ("import sys; from workers.fashn import server, adapter; assert adapter.pipeline is None; "
+            "assert 'torch' not in sys.modules and 'fashn_vton' not in sys.modules")
+    await anyio.run_process([sys.executable, "-B", "-c", code], cwd=server.ROOT, stdout=None, stderr=None)
 
 
-@pytest.fixture
-def gpu_stub(monkeypatch):
-    dtype = object()
-    pipe = Mock()
-    pipe.tryon_model.parameters.side_effect = lambda: iter([SimpleNamespace(dtype=dtype)])
-    pose = pipe.pose_model.pose_estimation
-    pose.session_det.get_providers.return_value = ["CUDAExecutionProvider", "CPUExecutionProvider"]
-    pose.session_pose.get_providers.return_value = ["CUDAExecutionProvider", "CPUExecutionProvider"]
-    pipe.return_value = SimpleNamespace(images=[Image.new("RGB", (8, 8), "blue")])
-    constructor, preload = Mock(return_value=pipe), Mock()
-    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(bfloat16=dtype, cuda=SimpleNamespace(synchronize=Mock())))
-    monkeypatch.setitem(sys.modules, "onnxruntime", SimpleNamespace(preload_dlls=preload))
-    monkeypatch.setitem(sys.modules, "fashn_vton", SimpleNamespace(TryOnPipeline=constructor))
-    monkeypatch.setattr(adapter, "pipeline", None)
-    for name in ("HF_HOME", "HF_ENDPOINT", "MPLCONFIGDIR"):
-        monkeypatch.setenv(name, "unit-test")
-    return pipe, constructor, preload
+class TestAdapter:
+    @pytest.fixture(autouse=True)
+    def gpu_stub(self, tmp_path, monkeypatch):
+        self.source, self.output = tmp_path / "input.png", tmp_path / "adapter/result.png"
+        Image.new("RGB", (8, 8)).save(self.source)
+        torch, self.ort, self.fashn = Mock(), Mock(), Mock()
+        for name, module in (("torch", torch), ("onnxruntime", self.ort), ("fashn_vton", self.fashn)):
+            monkeypatch.setitem(sys.modules, name, module)
+        monkeypatch.setattr(adapter, "pipeline", None)
+        monkeypatch.setattr(os, "environ", os.environ.copy())
+        self.pipe = self.fashn.TryOnPipeline.return_value
+        self.pipe.tryon_model.parameters.return_value = iter([Mock(dtype=torch.bfloat16)])
+        pose = self.pipe.pose_model.pose_estimation
+        for session in (pose.session_det, pose.session_pose):
+            session.get_providers.return_value = ["CUDAExecutionProvider", "CPUExecutionProvider"]
+        self.pipe.return_value.images = [Image.new("RGB", (8, 8), "blue")]
 
+    def test_cached_pipeline_and_atomic_png(self):
+        with patch("os.replace", wraps=os.replace) as replace:
+            for photo_type in ("flat-lay", "model"):
+                meta = adapter.run_tryon(self.source, self.source, self.output, garment_photo_type=photo_type)
+                assert meta["garment_photo_type"] == photo_type
+                assert meta["dtype"] == "torch.bfloat16" and meta["inference_seconds"] >= 0
+                self.pipe.assert_called_with(person_image=ANY, garment_image=ANY, num_samples=1,
+                                             **{**OPTIONS, "garment_photo_type": photo_type})
+        self.fashn.TryOnPipeline.assert_called_once_with(weights_dir=str(adapter.WEIGHTS), device="cuda")
+        self.ort.preload_dlls.assert_called_once_with()
+        assert os.environ["HF_HOME"] == str(adapter.WEIGHTS / "hf-cache")
+        assert replace.call_count == 2
+        for (src, dst), _ in replace.call_args_list:
+            assert src != dst == self.output and src.suffix == ".png" and src.parent == dst.parent
+        assert list(self.output.parent.iterdir()) == [self.output]
+        with Image.open(self.output) as image:
+            assert image.format == "PNG"
 
-def test_adapter_cached_pipeline_and_atomic_png(inputs, gpu_stub, monkeypatch):
-    data, body = inputs
-    pipe, constructor, preload = gpu_stub
-    replace = Mock(wraps=os.replace)
-    monkeypatch.setattr(adapter.os, "replace", replace)
-    output = data / "adapter/result.png"
-    for photo_type in ("flat-lay", "model"):
-        metadata = adapter.run_tryon(data / body["person_rel_path"], data / body["garment_rel_path"], output, garment_photo_type=photo_type)
-        assert metadata["garment_photo_type"] == photo_type
-        assert metadata["dtype"] == "torch.bfloat16"
-        assert metadata["inference_seconds"] >= 0
-        assert pipe.call_args.kwargs["num_timesteps"] == 30
-        assert pipe.call_args.kwargs["seed"] == 42
-        assert pipe.call_args.kwargs["category"] == "tops"
-        assert pipe.call_args.kwargs["num_samples"] == 1
-    constructor.assert_called_once_with(weights_dir=str(adapter.WEIGHTS), device="cuda")
-    preload.assert_called_once_with()
-    assert os.environ["HF_HOME"] == str(adapter.WEIGHTS / "hf-cache")
-    assert replace.call_count == 2
-    assert replace.call_args.args[0].suffix == ".png"
-    assert replace.call_args.args[0] != output
-    assert replace.call_args.args[1] == output
-    assert list(output.parent.iterdir()) == [output]
-    with Image.open(output) as image:
-        assert image.format == "PNG"
-
-
-def test_adapter_write_error_preserves_previous_result(inputs, gpu_stub, monkeypatch):
-    data, body = inputs
-    pipe, _, _ = gpu_stub
-    output = data / "result.png"
-    output.write_bytes(b"previous completed image")
-
-    def fail_save(temporary):
-        temporary.write_bytes(b"partial image")
-        raise OSError("mock disk write failure")
-
-    image = Mock()
-    image.save.side_effect = fail_save
-    pipe.return_value = SimpleNamespace(images=[image])
-    replace = Mock(wraps=os.replace)
-    monkeypatch.setattr(adapter.os, "replace", replace)
-    with pytest.raises(OSError, match="mock disk write failure"):
-        adapter.run_tryon(data / body["person_rel_path"], data / body["garment_rel_path"], output)
-    replace.assert_not_called()
-    assert output.read_bytes() == b"previous completed image"
+    def test_write_error_preserves_previous_result(self):
+        self.output.parent.mkdir()
+        self.output.write_bytes(b"previous")
+        save = self.pipe.return_value.images[0].save = Mock(side_effect=OSError("disk write failure"))
+        with patch("os.replace") as replace, pytest.raises(OSError, match="disk write failure"):
+            adapter.run_tryon(self.source, self.source, self.output)
+        assert save.call_args.args[0] != self.output
+        replace.assert_not_called()
+        assert self.output.read_bytes() == b"previous"

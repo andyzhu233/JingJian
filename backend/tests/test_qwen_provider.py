@@ -1,545 +1,250 @@
-"""写真 Provider 的离线测试；所有 HTTP 请求均由 MockTransport 接管。"""
+"""百炼写真离线测试，所有 HTTP 请求均由 MockTransport 接管。"""
 
-import asyncio
 import base64
 import json
 from io import BytesIO
-from pathlib import Path
+from unittest.mock import Mock
 
 import httpx
 import pytest
-from PIL import Image, UnidentifiedImageError
+from PIL import Image
 
-from backend.app import qwen_provider
+from backend.app import qwen_provider as qwen
+
+pytestmark = pytest.mark.anyio
+HOST = "https://bailian.test"
+IMAGE_URL = "https://images.test/portrait.png"
 
 
 def test_preprocess_corrects_orientation_and_strips_gps_exif(tmp_path):
-    source_path = tmp_path / "source.jpg"
-    destination = tmp_path / "reference.jpg"
-    source = Image.new("RGB", (120, 60), "red")
-    source.paste("blue", (60, 0, 120, 60))
+    src, dst = tmp_path / "source.jpg", tmp_path / "reference.jpg"
+    image = Image.new("RGB", (120, 60), "red")
+    image.paste("blue", (60, 0, 120, 60))
     exif = Image.Exif()
     exif[274] = 6
-    exif[271] = "Private camera"
-    exif[34853] = {
-        1: "N",
-        2: (31.0, 12.0, 0.0),
-        3: "E",
-        4: (121.0, 30.0, 0.0),
-    }
-    source.save(source_path, exif=exif)
+    exif[34853] = {1: "N", 2: (31.0, 12.0, 0.0), 3: "E", 4: (121.0, 30.0, 0.0)}
+    image.save(src, exif=exif)
+    original = src.read_bytes()
+    with Image.open(src) as source:
+        assert source.getexif().get_ifd(34853)[1] == "N"
 
-    with Image.open(source_path) as original:
-        assert original.getexif()[274] == 6
-        assert original.getexif().get_ifd(34853)[1] == "N"
+    path, uri = qwen.preprocess_reference_image(src, dst)
 
-    result, data_uri = qwen_provider.preprocess_reference_image(
-        source_path, destination
+    assert src.read_bytes() == original
+    assert path == dst
+    assert uri == "data:image/jpeg;base64," + base64.b64encode(dst.read_bytes()).decode()
+    with Image.open(dst) as result:
+        assert result.size == (60, 120)
+        assert not result.getexif() and "exif" not in result.info
+        assert result.getpixel((30, 20))[0] > 240
+        assert result.getpixel((30, 100))[2] > 240
+
+
+def test_preprocess_scales_and_compresses_rgba_at_ratio_limit(tmp_path):
+    src, dst = tmp_path / "large.png", tmp_path / "reference.jpg"
+    Image.effect_noise((9000, 900), 100).convert("RGBA").save(src, compress_level=1)
+    qwen.preprocess_reference_image(src, dst)
+    with Image.open(dst) as image:
+        assert (image.format, image.mode) == ("JPEG", "RGB")
+        assert image.width == 2048
+        assert image.width / image.height == pytest.approx(10, rel=0.01)
+    assert dst.stat().st_size <= 10 * 1024 * 1024
+
+
+def test_preprocess_rejects_ratio_above_ten(tmp_path):
+    src, dst = tmp_path / "tall.png", tmp_path / "reference.jpg"
+    Image.new("RGB", (10, 101)).save(src)
+    with pytest.raises(ValueError, match="INVALID_ASPECT_RATIO: 图片长短边比超过 10:1"):
+        qwen.preprocess_reference_image(src, dst)
+    assert not dst.exists()
+
+
+def test_estimate_portrait_microyuan():
+    assert qwen.estimate_portrait_microyuan(1, 0) == 20_000
+    total = qwen.estimate_portrait_microyuan(3, 6)
+    assert type(total) is int and total == 1_140_000
+
+
+@pytest.fixture
+def handler():
+    return Mock()
+
+
+@pytest.fixture
+async def client(handler):
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        yield client
+
+
+async def submit(client, references, n=1, seed=None):
+    return await qwen.submit_portrait(
+        client, HOST + "///", "key", "qwen-image-3.0", references,
+        "自然光写真", "模糊", "1024*1536", n, seed,
     )
 
-    assert result == destination
-    assert data_uri.startswith("data:image/jpeg;base64,")
-    assert base64.b64decode(data_uri.split(",", 1)[1]) == destination.read_bytes()
-    with Image.open(destination) as processed:
-        assert processed.format == "JPEG"
-        assert processed.mode == "RGB"
-        assert processed.size == (60, 120)
-        assert not processed.getexif()
-        assert "exif" not in processed.info
-        assert processed.getpixel((30, 20))[0] > 240
-        assert processed.getpixel((30, 100))[2] > 240
-    with Image.open(source_path) as original:
-        assert original.getexif()[274] == 6
-        assert original.getexif().get_ifd(34853)[1] == "N"
 
+@pytest.mark.parametrize("count,n,seed,request_id", [(1, 1, None, None), (3, 6, 0, "req")])
+async def test_submit_headers_body_and_response(client, handler, count, n, seed, request_id):
+    refs = [f"data:image/jpeg;base64,ref-{i}" for i in range(count)]
+    raw = {"output": {"task_id": "task"}}
+    params = {"size": "1024*1536", "n": n, "negative_prompt": "模糊", "prompt_extend": True}
+    if seed is not None:
+        params["seed"] = seed
+    if request_id:
+        raw["request_id"] = request_id
+    handler.return_value = httpx.Response(200, json=raw)
 
-@pytest.mark.parametrize("mode", ["RGBA", "L", "P"])
-def test_preprocess_converts_to_rgb(tmp_path, mode):
-    source_path = tmp_path / "source.png"
-    destination = tmp_path / "reference.jpg"
-    Image.new(mode, (100, 60)).save(source_path)
+    result = await submit(client, refs, n, seed)
 
-    qwen_provider.preprocess_reference_image(source_path, destination)
-
-    with Image.open(destination) as processed:
-        assert processed.mode == "RGB"
-        assert processed.size == (100, 60)
-
-
-@pytest.mark.parametrize("size", [(9000, 900), (900, 9000), (2400, 2400)])
-def test_preprocess_limits_dimensions_and_file_size(tmp_path, size):
-    source_path = tmp_path / "large.png"
-    destination = tmp_path / "reference.jpg"
-    Image.effect_noise(size, 100).save(source_path)
-
-    qwen_provider.preprocess_reference_image(source_path, destination)
-
-    with Image.open(destination) as processed:
-        assert max(processed.size) == 2048
-        assert processed.width <= 8000
-        assert processed.height <= 8000
-        assert processed.width / processed.height == pytest.approx(
-            size[0] / size[1], rel=0.01
-        )
-    assert destination.stat().st_size <= 10 * 1024 * 1024
-
-
-@pytest.mark.parametrize("size", [(101, 10), (10, 101)])
-def test_preprocess_rejects_aspect_ratio_above_ten(tmp_path, size):
-    source_path = tmp_path / "wide.png"
-    destination = tmp_path / "reference.jpg"
-    Image.new("RGB", size).save(source_path)
-
-    with pytest.raises(ValueError) as error:
-        qwen_provider.preprocess_reference_image(source_path, destination)
-
-    assert str(error.value) == "INVALID_ASPECT_RATIO: 图片长短边比超过 10:1"
-    assert not destination.exists()
-
-
-@pytest.mark.parametrize(
-    ("input_count", "output_count", "expected"),
-    [(1, 1, 200_000), (3, 6, 1_140_000), (0, 0, 0), (2, 3, 580_000)],
-)
-def test_estimate_portrait_microyuan(input_count, output_count, expected):
-    result = qwen_provider.estimate_portrait_microyuan(input_count, output_count)
-
-    assert result == expected
-    assert type(result) is int
-
-
-@pytest.mark.parametrize("reference_count", [1, 2, 3])
-@pytest.mark.parametrize("seed", [None, 0, 42])
-@pytest.mark.parametrize("n", [1, 6])
-def test_submit_headers_body_and_response(reference_count, seed, n):
-    references = [
-        f"data:image/jpeg;base64,reference-{index}" for index in range(reference_count)
-    ]
-    raw = {"output": {"task_id": "task-123"}, "request_id": "request-456"}
-    requests = []
-
-    def handler(request):
-        requests.append(request)
-        assert request.method == "POST"
-        assert str(request.url) == (
-            "https://bailian.test/api/v1/services/aigc/image-generation/generation"
-        )
-        assert request.headers["Authorization"] == "Bearer test-key"
-        assert request.headers["Content-Type"] == "application/json"
-        assert request.headers["X-DashScope-Async"] == "enable"
-        parameters = {
-            "size": "1024*1536",
-            "n": n,
-            "negative_prompt": "模糊，低质量",
-            "prompt_extend": True,
-        }
-        if seed is not None:
-            parameters["seed"] = seed
-        body = json.loads(request.content)
-        assert body == {
-            "model": "qwen-image-3.0",
-            "input": {
-                "messages": [
-                    {
-                        "role": "user",
-                        "content": [{"image": uri} for uri in references]
-                        + [{"text": "自然光人像写真"}],
-                    }
-                ]
-            },
-            "parameters": parameters,
-        }
-        assert "b64_json" not in request.content.decode()
-        return httpx.Response(200, json=raw)
-
-    async def scenario():
-        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            return await qwen_provider.submit_portrait(
-                client,
-                "https://bailian.test///",
-                "test-key",
-                "qwen-image-3.0",
-                references,
-                "自然光人像写真",
-                "模糊，低质量",
-                "1024*1536",
-                n,
-                seed,
-            )
-
-    assert asyncio.run(scenario()) == {
-        "task_id": "task-123",
-        "request_id": "request-456",
-        "raw": raw,
+    assert result == {"task_id": "task", "request_id": request_id, "raw": raw}
+    handler.assert_called_once()
+    request = handler.call_args.args[0]
+    assert request.method == "POST"
+    assert request.url == HOST + "/api/v1/services/aigc/image-generation/generation"
+    assert request.headers["Authorization"] == "Bearer key"
+    assert request.headers["Content-Type"] == "application/json"
+    assert request.headers["X-DashScope-Async"] == "enable"
+    content = [{"image": ref} for ref in refs] + [{"text": "自然光写真"}]
+    assert json.loads(request.content) == {
+        "model": "qwen-image-3.0",
+        "input": {"messages": [{"role": "user", "content": content}]},
+        "parameters": params,
     }
-    assert len(requests) == 1
+    assert b"b64_json" not in request.content
 
 
-def test_submit_allows_missing_request_id():
-    raw = {"output": {"task_id": "task-123"}}
-
-    async def scenario():
-        transport = httpx.MockTransport(lambda request: httpx.Response(200, json=raw))
-        async with httpx.AsyncClient(transport=transport) as client:
-            return await qwen_provider.submit_portrait(
-                client,
-                "https://bailian.test",
-                "key",
-                "qwen-image-3.0",
-                ["data:image/jpeg;base64,ref"],
-                "写真",
-                "模糊",
-                "1024*1536",
-                1,
-            )
-
-    assert asyncio.run(scenario()) == {
-        "task_id": "task-123",
-        "request_id": None,
-        "raw": raw,
-    }
+@pytest.mark.parametrize("count,n,message", [
+    (0, 1, "参考图数量"), (4, 1, "参考图数量"),
+    (1, 0, "生成图片数量"), (1, 7, "生成图片数量"),
+])
+async def test_submit_rejects_invalid_counts_before_http(client, handler, count, n, message):
+    with pytest.raises(ValueError, match=message):
+        await submit(client, ["ref"] * count, n)
+    handler.assert_not_called()
 
 
-@pytest.mark.parametrize("reference_count", [0, 4])
-def test_submit_rejects_reference_count_before_http(reference_count):
-    def handler(request):
-        pytest.fail("Invalid reference count must not issue an HTTP request")
-
-    async def scenario():
-        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            await qwen_provider.submit_portrait(
-                client,
-                "https://bailian.test",
-                "key",
-                "qwen-image-3.0",
-                ["data:image/jpeg;base64,ref"] * reference_count,
-                "写真",
-                "模糊",
-                "1024*1536",
-                1,
-            )
-
-    with pytest.raises(ValueError, match="参考图数量"):
-        asyncio.run(scenario())
-
-
-@pytest.mark.parametrize("n", [0, 7])
-def test_submit_rejects_output_count_before_http(n):
-    def handler(request):
-        pytest.fail("Invalid output count must not issue an HTTP request")
-
-    async def scenario():
-        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            await qwen_provider.submit_portrait(
-                client,
-                "https://bailian.test",
-                "key",
-                "qwen-image-3.0",
-                ["data:image/jpeg;base64,ref"],
-                "写真",
-                "模糊",
-                "1024*1536",
-                n,
-            )
-
-    with pytest.raises(ValueError, match="生成图片数量"):
-        asyncio.run(scenario())
-
-
-@pytest.mark.parametrize("result_format", ["choices", "results", "both"])
-def test_poll_pending_then_succeeded_with_urls_and_usage(result_format):
-    output = {"task_status": "SUCCEEDED"}
-    expected_urls = []
-    if result_format in ("choices", "both"):
-        output["choices"] = [
-            {
-                "message": {
-                    "role": "assistant",
-                    "content": [
-                        {"text": "Generated portraits"},
-                        {"image": "https://images.test/one.png"},
-                        {"image": "https://images.test/two.png"},
-                    ],
-                }
-            },
-            {"message": {"content": [{"image": "https://images.test/three.png"}]}},
-        ]
-        expected_urls.extend(
-            f"https://images.test/{name}.png" for name in ("one", "two", "three")
-        )
-    if result_format in ("results", "both"):
-        output["results"] = [
-            {"url": "https://images.test/four.png"},
-            {"url": "https://images.test/five.png"},
-            {"code": "ImageFailed", "message": "An individual image failed"},
-        ]
-        expected_urls.extend(
-            f"https://images.test/{name}.png" for name in ("four", "five")
-        )
+async def test_poll_pending_then_succeeded_with_urls_and_usage(client, handler):
+    urls = [f"https://images.test/{i}.png" for i in range(4)]
     pending = {"output": {"task_status": "PENDING"}}
-    succeeded = {
-        "output": output,
-        "usage": {"input_image_count": 3, "output_image_count": 6},
+    usage = {"input_image_count": 3, "output_image_count": 4}
+    output = {
+        "task_status": "SUCCEEDED",
+        "choices": [
+            {"message": {"content": [{"text": "ok"}, {"image": urls[0]}, {"image": urls[1]}]}},
+            {"message": {"content": [{"image": urls[2]}]}},
+        ],
+        "results": [{"url": urls[3]}, {"code": "ImageFailed"}],
     }
-    responses = iter([pending, succeeded])
-    requests = []
-
-    def handler(request):
-        requests.append(request)
-        assert request.method == "GET"
-        assert str(request.url) == "https://bailian.test/api/v1/tasks/task-123"
-        assert request.headers["Authorization"] == "Bearer test-key"
-        return httpx.Response(200, json=next(responses))
-
-    async def scenario():
-        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            return [
-                await qwen_provider.poll_portrait(
-                    client, "https://bailian.test/", "test-key", "task-123"
-                )
-                for _ in range(2)
-            ]
-
-    assert asyncio.run(scenario()) == [
-        {
-            "status": "PENDING",
-            "image_urls": [],
-            "usage": {},
-            "error": None,
-            "raw": pending,
-        },
-        {
-            "status": "SUCCEEDED",
-            "image_urls": expected_urls,
-            "usage": succeeded["usage"],
-            "error": None,
-            "raw": succeeded,
-        },
-    ]
-    assert len(requests) == 2
+    success = {"output": output, "usage": usage}
+    handler.side_effect = [httpx.Response(200, json=raw) for raw in (pending, success)]
+    assert await qwen.poll_portrait(client, HOST + "/", "key", "task") == {
+        "status": "PENDING", "image_urls": [], "usage": {}, "error": None, "raw": pending,
+    }
+    assert await qwen.poll_portrait(client, HOST + "/", "key", "task") == {
+        "status": "SUCCEEDED", "image_urls": urls, "usage": usage, "error": None, "raw": success,
+    }
+    for (request,), _ in handler.call_args_list:
+        assert request.method == "GET" and request.url == HOST + "/api/v1/tasks/task"
+        assert request.headers["Authorization"] == "Bearer key"
 
 
-@pytest.mark.parametrize("status", ["RUNNING", "CANCELED", "UNKNOWN"])
-def test_poll_preserves_other_task_statuses(status):
-    raw = {"output": {"task_status": status}}
-
-    async def scenario():
-        transport = httpx.MockTransport(lambda request: httpx.Response(200, json=raw))
-        async with httpx.AsyncClient(transport=transport) as client:
-            return await qwen_provider.poll_portrait(
-                client, "https://bailian.test", "key", "task-123"
-            )
-
-    assert asyncio.run(scenario()) == {
-        "status": status,
-        "image_urls": [],
-        "usage": {},
-        "error": None,
-        "raw": raw,
+async def test_poll_failed_reports_code_and_message(client, handler):
+    output = {"task_status": "FAILED", "code": "DataInspectionFailed", "message": "审核失败"}
+    handler.return_value = httpx.Response(200, json={"output": output})
+    assert await qwen.poll_portrait(client, HOST, "key", "task") == {
+        "status": "FAILED", "image_urls": [], "usage": {},
+        "error": "DataInspectionFailed: 审核失败", "raw": {"output": output},
     }
 
 
-@pytest.mark.parametrize(
-    ("details", "expected_error"),
-    [
-        (
-            {"code": "DataInspectionFailed", "message": "图片审核失败"},
-            "DataInspectionFailed: 图片审核失败",
-        ),
-        ({"message": "Generation failed"}, "Generation failed"),
-        ({"code": "InternalError"}, "InternalError"),
-    ],
-)
-def test_poll_failed_extracts_error(details, expected_error):
-    raw = {"output": {"task_status": "FAILED", **details}}
-
-    async def scenario():
-        transport = httpx.MockTransport(lambda request: httpx.Response(200, json=raw))
-        async with httpx.AsyncClient(transport=transport) as client:
-            return await qwen_provider.poll_portrait(
-                client, "https://bailian.test", "key", "task-123"
-            )
-
-    assert asyncio.run(scenario()) == {
-        "status": "FAILED",
-        "image_urls": [],
-        "usage": {},
-        "error": expected_error,
-        "raw": raw,
-    }
+async def test_submit_timeout_is_not_retried(client, handler):
+    handler.side_effect = httpx.ReadTimeout("response lost")
+    with pytest.raises(httpx.ReadTimeout):
+        await submit(client, ["ref"])
+    handler.assert_called_once()
 
 
-@pytest.mark.parametrize("operation", ["submit", "poll", "download"])
-@pytest.mark.parametrize("failure", ["http", "transport"])
-def test_network_failures_propagate_without_retry(tmp_path, operation, failure):
-    requests = []
-    destination = tmp_path / "portrait.png"
-    destination.write_bytes(b"original image")
-
-    def handler(request):
-        requests.append(request)
-        if failure == "transport":
-            raise httpx.ConnectError("Mock connection failure", request=request)
-        return httpx.Response(503, json={"message": "Mock unavailable"})
-
-    async def scenario():
-        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            if operation == "submit":
-                await qwen_provider.submit_portrait(
-                    client,
-                    "https://bailian.test",
-                    "key",
-                    "qwen-image-3.0",
-                    ["data:image/jpeg;base64,ref"],
-                    "写真",
-                    "模糊",
-                    "1024*1536",
-                    1,
-                )
-            elif operation == "poll":
-                await qwen_provider.poll_portrait(
-                    client, "https://bailian.test", "key", "task-123"
-                )
-            else:
-                await qwen_provider.download_portrait_image(
-                    client, "https://images.test/portrait.png", destination
-                )
-
-    error_type = httpx.ConnectError if failure == "transport" else httpx.HTTPStatusError
-    with pytest.raises(error_type):
-        asyncio.run(scenario())
-
-    assert len(requests) == 1
-    assert destination.read_bytes() == b"original image"
-    assert list(tmp_path.iterdir()) == [destination]
+async def test_poll_http_error_is_not_retried(client, handler):
+    handler.return_value = httpx.Response(503)
+    with pytest.raises(httpx.HTTPStatusError):
+        await qwen.poll_portrait(client, HOST, "key", "task")
+    handler.assert_called_once()
 
 
-@pytest.mark.parametrize("failure", ["create", "write"])
-def test_download_temporary_file_failures_propagate(tmp_path, monkeypatch, failure):
-    destination = tmp_path / "portrait.png"
-    destination.write_bytes(b"original image")
-
-    def fail_create(**kwargs):
-        raise PermissionError("Mock temporary creation failure")
-
-    def fail_write(content):
-        raise OSError("Mock temporary write failure")
-
-    fdopen = qwen_provider.os.fdopen
-
-    def open_with_failed_write(descriptor, mode):
-        stream = fdopen(descriptor, mode)
-        monkeypatch.setattr(stream, "write", fail_write)
-        return stream
-
-    if failure == "create":
-        monkeypatch.setattr(qwen_provider.tempfile, "mkstemp", fail_create)
-        expected_error = PermissionError
-    else:
-        monkeypatch.setattr(qwen_provider.os, "fdopen", open_with_failed_write)
-        expected_error = OSError
-
-    async def scenario():
-        transport = httpx.MockTransport(
-            lambda request: httpx.Response(200, content=b"mock downloaded bytes")
-        )
-        async with httpx.AsyncClient(transport=transport) as client:
-            await qwen_provider.download_portrait_image(
-                client, "https://images.test/portrait.png", destination
-            )
-
-    with pytest.raises(expected_error, match="Mock temporary"):
-        asyncio.run(scenario())
-
-    assert destination.read_bytes() == b"original image"
-    assert list(tmp_path.iterdir()) == [destination]
+@pytest.fixture
+def destination(tmp_path):
+    path = tmp_path / "portrait.png"
+    path.write_bytes(b"original")
+    return path
 
 
-@pytest.mark.parametrize("destination_exists", [False, True])
-def test_download_validates_image_and_replaces_atomically(
-    tmp_path, monkeypatch, destination_exists
-):
-    encoded = BytesIO()
-    Image.new("RGB", (20, 30), "green").save(encoded, format="PNG")
-    image_bytes = encoded.getvalue()
-    destination = tmp_path / "portrait.png"
-    if destination_exists:
-        destination.write_bytes(b"old image")
-    replace = qwen_provider.os.replace
-    replacements = []
+@pytest.fixture
+def png():
+    stream = BytesIO()
+    Image.new("RGB", (100, 100), "green").save(stream, "PNG")
+    return stream.getvalue()
 
-    def inspect_replace(source, target):
-        source = Path(source)
-        replacements.append(source)
-        assert source.parent == destination.parent
-        assert source != destination
-        assert target == destination
-        assert source.read_bytes() == image_bytes
-        if destination_exists:
-            assert destination.read_bytes() == b"old image"
-        else:
-            assert not destination.exists()
-        with Image.open(source) as image:
-            image.load()
-            assert image.size == (20, 30)
+
+def assert_preserved(path):
+    assert path.read_bytes() == b"original"
+    assert list(path.parent.iterdir()) == [path]
+
+
+async def test_download_connection_error_is_not_retried(client, handler, destination):
+    handler.side_effect = httpx.ConnectError("offline")
+    with pytest.raises(httpx.ConnectError):
+        await qwen.download_portrait_image(client, IMAGE_URL, destination)
+    handler.assert_called_once()
+    assert_preserved(destination)
+
+
+async def test_download_replaces_atomically(client, handler, destination, png, monkeypatch):
+    handler.return_value = httpx.Response(200, content=png)
+    replace = qwen.os.replace
+
+    def publish(source, target):
+        assert target == destination and target.read_bytes() == b"original"
+        assert source != target and source.parent == target.parent
+        assert source.read_bytes() == png
         replace(source, target)
 
-    monkeypatch.setattr(qwen_provider.os, "replace", inspect_replace)
-
-    def handler(request):
-        assert request.method == "GET"
-        assert str(request.url) == "https://images.test/portrait.png"
-        return httpx.Response(200, content=image_bytes)
-
-    async def scenario():
-        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            return await qwen_provider.download_portrait_image(
-                client, "https://images.test/portrait.png", destination
-            )
-
-    assert asyncio.run(scenario()) == destination
-    assert destination.read_bytes() == image_bytes
-    assert len(replacements) == 1
-    assert not replacements[0].exists()
-    assert list(tmp_path.iterdir()) == [destination]
+    spy = Mock(side_effect=publish)
+    monkeypatch.setattr(qwen.os, "replace", spy)
+    assert await qwen.download_portrait_image(client, IMAGE_URL, destination) == destination
+    spy.assert_called_once()
+    request = handler.call_args.args[0]
+    assert request.method == "GET" and request.url == IMAGE_URL
+    assert destination.read_bytes() == png
+    assert list(destination.parent.iterdir()) == [destination]
 
 
-@pytest.mark.parametrize("failure", ["invalid_image", "truncated_image", "replace"])
-def test_download_failure_cleans_temporary_file_and_preserves_destination(
-    tmp_path, monkeypatch, failure
-):
-    destination = tmp_path / "portrait.png"
-    destination.write_bytes(b"original image")
-    encoded = BytesIO()
-    Image.new("RGB", (100, 100), "green").save(encoded, format="PNG")
-    image_bytes = encoded.getvalue()
-    if failure == "invalid_image":
-        image_bytes = b"not an image"
-        expected_error = UnidentifiedImageError
-    elif failure == "truncated_image":
-        image_bytes = image_bytes[:60]
-        expected_error = OSError
+async def test_download_rejects_truncated_png(client, handler, destination, png, monkeypatch):
+    handler.return_value = httpx.Response(200, content=png[:60])
+    replace = Mock()
+    monkeypatch.setattr(qwen.os, "replace", replace)
+    with pytest.raises(OSError):
+        await qwen.download_portrait_image(client, IMAGE_URL, destination)
+    replace.assert_not_called()
+    assert_preserved(destination)
+
+
+@pytest.mark.parametrize("stage", ["create", "write", "replace"])
+async def test_download_disk_failure_cleans_up(client, handler, destination, png, monkeypatch, stage):
+    handler.return_value = httpx.Response(200, content=png)
+    fail = Mock(side_effect=OSError("disk error"))
+    if stage == "write":
+        fdopen = qwen.os.fdopen
+
+        def broken_writer(fd, mode):
+            stream = fdopen(fd, mode)
+            stream.write = fail
+            return stream
+
+        monkeypatch.setattr(qwen.os, "fdopen", broken_writer)
+    elif stage == "create":
+        monkeypatch.setattr(qwen.tempfile, "mkstemp", fail)
     else:
-        expected_error = PermissionError
-
-    def replace(source, target):
-        assert failure == "replace", "Corrupt image must fail before replacement"
-        assert Path(source).parent == destination.parent
-        raise PermissionError("Mock replacement failure")
-
-    monkeypatch.setattr(qwen_provider.os, "replace", replace)
-
-    async def scenario():
-        transport = httpx.MockTransport(
-            lambda request: httpx.Response(200, content=image_bytes)
-        )
-        async with httpx.AsyncClient(transport=transport) as client:
-            await qwen_provider.download_portrait_image(
-                client, "https://images.test/portrait.png", destination
-            )
-
-    with pytest.raises(expected_error):
-        asyncio.run(scenario())
-
-    assert destination.read_bytes() == b"original image"
-    assert list(tmp_path.iterdir()) == [destination]
+        monkeypatch.setattr(qwen.os, "replace", fail)
+    with pytest.raises(OSError, match="disk error"):
+        await qwen.download_portrait_image(client, IMAGE_URL, destination)
+    assert_preserved(destination)

@@ -1,8 +1,16 @@
-# Local secrets; example configuration is public.
+# Local secrets
+secrets/
+admin-init.txt
 .env*
+*.env
 !.env.example
 *.key
 *.pem
+*.p12
+*.pfx
+credentials.json
+id_rsa
+id_ed25519
 
 # User data and generated artifacts.
 data/
@@ -10,10 +18,16 @@ logs/
 *.db*
 *.sqlite*
 *.log
+*.log.*
 *.pid
 *.partial
+*.part
+*.tmp
+*.bak
+*.swp
+*~
 
-# Independent Python environments and caches; uv.lock files remain tracked.
+# Python environments, caches and build artifacts
 .venv/
 venv/
 __pycache__/
@@ -23,11 +37,20 @@ __pycache__/
 .mypy_cache/
 .uv-cache/
 .coverage
+.coverage.*
 htmlcov/
+*.egg-info/
+build/
+dist/
 
-# Model weights remain local; models/manifest.json remains tracked.
-/models/hivision/
-/models/fashn-vton/
+# Local model weights and caches
+/models/*
+!/models/manifest.json
+.hf-cache/
+hf-cache/
+.cache/
+*.gguf
+*.h5
 *.onnx
 *.safetensors
 *.pt
