@@ -7,6 +7,7 @@ from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from .. import audit
 from ..config import COOKIE
 from ..db import passwords, write
 from ..models import sessions, users, utc, uuid
@@ -129,6 +130,8 @@ def login(body: Credentials, request: Request, response: Response):
     except VerifyMismatchError:
         raise problem(401, "INVALID_CREDENTIALS", "用户名或密码有误") from None
     with write(request.app.state.engine) as conn:
+        if account["is_admin"]:
+            audit.admin_login(conn, account["id"])
         return rotate(conn, request, response, account["id"])
 
 
@@ -136,3 +139,4 @@ def login(body: Credentials, request: Request, response: Response):
 def logout(request: Request, response: Response):
     with write(request.app.state.engine) as conn:
         return rotate(conn, request, response, None)
+# JJ-A04-v1 ee0b4a38ca2543f6a49661f8ab95f0d8174974e6 335a65f57fbd2d3e22314446f7396248cf4267ad8724df703df51c17af53d510

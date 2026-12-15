@@ -19,7 +19,10 @@ from hivision.creator import face_detector, human_matting
 from hivision.utils import add_background
 from mtcnnruntime import MTCNN
 
-image = cv2.imread(str(ROOT / "data/m0/inputs/person.jpg"))
+person = ROOT / "data/m0/inputs/person.jpg"
+image = cv2.imdecode(np.fromfile(person, dtype=np.uint8), cv2.IMREAD_COLOR)
+if image is None:
+    raise ValueError("Could not decode person.jpg")
 started = perf_counter()
 human_matting.WEIGHTS["hivision_modnet"] = str(WEIGHTS / "hivision_modnet.onnx")
 human_matting.HIVISION_MODNET_SESS = ort.InferenceSession(
@@ -44,3 +47,4 @@ print(json.dumps({
     "model_load_seconds": load_seconds, "inference_seconds": inference_seconds,
     "output": str(output), "pixels": [blue.shape[1], blue.shape[0]], "bytes": output.stat().st_size,
 }, indent=2))
+# JJ-A04-v1 6ccf7f8dd970fb623d63a9e5c078caa9772db9a5 4586e716ab75d5b4c7a6b3bc1a80694b5b29aeffbe8f930442870be694cc63f7

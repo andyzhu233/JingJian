@@ -6,11 +6,11 @@ from fastapi import APIRouter, Depends, Header, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import func, select
 
-from .. import qwen_provider
+from .. import qwen_provider, retention
 from ..config import CONSENT_VERSION, id_photo_ready
 from ..db import paginate, write
 from ..models import api_usage, job_inputs, jobs, photos, templates, utc, uuid, works
-from ..storage import drop_inputs, owned, release_files, unlink_files
+from ..storage import drop_inputs, owned, release_files
 from . import Page, PageSize, not_found, problem
 from .auth import user_id
 
@@ -95,7 +95,7 @@ def detail(conn, jid, uid):
         dict(w)
         for w in conn.execute(
             select(works.c.id, works.c.kind, works.c.position)
-            .where(works.c.job_id == jid, works.c.user_id == uid)
+            .where(works.c.job_id == jid, works.c.user_id == uid, retention.visible(works))
             .order_by(works.c.position)
         ).mappings()
     ]
@@ -298,5 +298,6 @@ def remove(jid: str, request: Request, uid: str = Depends(user_id)):
                 .values(reserved_microyuan=0, state="released")
             )
         conn.execute(jobs.update().where(jobs.c.id == jid).values(**changes))
-        paths = release_files(conn, refs)
-    unlink_files(request.app.state.settings.data, paths)
+        tickets = release_files(conn, refs)
+    retention.drain(request.app.state.engine, request.app.state.settings.data, tickets)
+# JJ-A04-v1 1244fe961299aabae527e0696f5da3c9d7aa079d 6c5028b5c31ab52b49c4cbc44a9513e77efd920f71dd7d3dcddaa32af18d1426

@@ -13,6 +13,7 @@ from .api import admin, auth, jobs, photos, templates, works
 from .config import Settings
 from .db import initialize, open_engine
 from .jobs import Scheduler
+from .retention import maintenance
 
 
 @contextmanager
@@ -48,12 +49,18 @@ def create_app(settings=None, *, transport=None):
                     scheduler.recover()
                     dispatch = asyncio.create_task(scheduler.loop())
                     app.state.dispatch = dispatch
+                    stop_cleanup = asyncio.Event()
+                    cleanup = asyncio.create_task(maintenance(engine, config.data, stop_cleanup))
                     try:
                         yield
                     finally:
-                        dispatch.cancel()
-                        with suppress(asyncio.CancelledError):
-                            await dispatch
+                        stop_cleanup.set()
+                        try:
+                            dispatch.cancel()
+                            with suppress(asyncio.CancelledError):
+                                await dispatch
+                        finally:
+                            await cleanup
             finally:
                 engine.dispose()
 
@@ -107,3 +114,4 @@ def create_app(settings=None, *, transport=None):
 
 
 app = create_app()
+# JJ-A04-v1 61d8298038ed6cdd4bdd170c6f1b3796855c154b dd8436e77c279d5dbf46a829a39889b06287c6c7ccd80143a785706f747ae137

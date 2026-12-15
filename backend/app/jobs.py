@@ -11,7 +11,7 @@ import httpx
 from PIL import Image, UnidentifiedImageError
 from sqlalchemy import select
 
-from . import qwen_provider
+from . import qwen_provider, retention
 from .db import write
 from .models import api_usage, files, job_inputs, jobs, utc, uuid, works
 from .storage import drop_inputs, release_files, unlink_files
@@ -63,7 +63,7 @@ class Scheduler:
         self.active = {}
 
     def recover(self):
-        paths = []
+        tickets = []
         with write(self.engine) as conn:
             for job in (
                 conn.execute(select(jobs).where(jobs.c.status == "running")).mappings().all()
@@ -86,8 +86,8 @@ class Scheduler:
                         )
                     )
                 if job["deleted_at"]:
-                    paths.extend(release_files(conn, drop_inputs(conn, job["id"])))
-        unlink_files(self.settings.data, paths)
+                    tickets.extend(release_files(conn, drop_inputs(conn, job["id"])))
+        retention.drain(self.engine, self.settings.data, tickets)
 
     async def loop(self):
         try:
@@ -232,8 +232,8 @@ class Scheduler:
     def clean_attempt(self, jid, dest):
         with write(self.engine) as conn:
             deleted = conn.scalar(select(jobs.c.deleted_at).where(jobs.c.id == jid))
-            paths = release_files(conn, drop_inputs(conn, jid)) if deleted else []
-        unlink_files(self.settings.data, paths)
+            tickets = release_files(conn, drop_inputs(conn, jid)) if deleted else []
+        retention.drain(self.engine, self.settings.data, tickets)
         dest.resolve().relative_to((self.settings.data / "jobs").resolve())
         shutil.rmtree(dest)
 
@@ -496,3 +496,4 @@ class Scheduler:
                     raise
                 logger.warning("Retrying %s after %s", operation.__name__, type(exc).__name__)
                 await asyncio.sleep(self.settings.poll_seconds)
+# JJ-A04-v1 7bac2a5650bae25d55f08e0db44fa0cffa39a58a 8470de19c6ce0295c5b772cd73578bd3e93c142bbd8bd7a6cce7342f5963d342

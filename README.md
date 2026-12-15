@@ -12,6 +12,7 @@
 | 虚拟试穿 | GPU 本地上装试穿；支持平铺服装图、模特着装图与内置服装模板 |
 | AI 写真 | 百炼云端多风格生成；支持自定义提示词，内置 4 套「人像 + 风格参考图」双图模板 |
 | 业务联动 | 账号、照片库、任务与作品库；作品可另存为照片继续制作；提供模板、用量、失败任务、写真开关与健康管理接口 |
+| 照片保留与审计 | 新照片和作品保留 7 天，到期停止访问。管理员可查看登录、模板与开关操作记录，以及文件清理进度 |
 
 本仓库交付后端 API 与独立 GPU Worker，前端页面由前端组开发。
 
@@ -31,6 +32,11 @@ flowchart LR
 - **GPU Worker**：`workers/fashn/.venv`，负责单并发试穿，通过回环 HTTP 与主后端通信。
 - 两套依赖分别由 `uv.lock` 固定；每个服务使用一个 Uvicorn worker。
 
+## A04 离线验收
+
+已有后端环境的组员可以先看[本机验收步骤](docs/privacy-a04.md)。验证清理和审计只需要后端环境。连续制作证件照另需本机的 Hivision 资源，无需安装试穿服务或配置云端密钥。
+
+**流量提醒**　下方完整部署的 `setup.ps1` 可能下载数 GB 的模型和依赖。仅做 A04 验收时跳过该脚本。正式接入前请备份现有数据库与照片目录。
 ## 快速开始
 
 准备原生 Windows、Python 3.11、uv，以及兼容的 NVIDIA GPU / 驱动。从仓库根目录执行以下步骤。
@@ -50,10 +56,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1
 
 ### 3. 配置环境
 
-首次运行时复制配置模板：
+检查配置文件。缺少 `.env` 时才从模板创建，已有配置保持不变。
 
 ```powershell
-Copy-Item .env.example .env
+if (-not (Test-Path -LiteralPath .env)) { Copy-Item -LiteralPath .env.example -Destination .env }
 ```
 
 填写独立随机的 `APP_SECRET_KEY` 和 `INTERNAL_WORKER_TOKEN`，确认数据目录与 Worker 地址。
@@ -88,6 +94,7 @@ data/              本地数据与运行产物，不入库
 
 | 文档 | 内容 |
 |---|---|
+| [A04 验收手册](docs/privacy-a04.md) | 离线实测、中文目录修复、照片有效期、管理员接口与验收标准 |
 | [开发指南](docs/development.md) | 环境配置、自动化测试、前端 Mock 联调、云写真接入 |
 | [图文设计报告](docs/design-report.html) | 可离线浏览的架构、真实成片与验收记录 |
 | [OpenAPI 快照](docs/openapi.json) | 前端对接使用的接口定义 |

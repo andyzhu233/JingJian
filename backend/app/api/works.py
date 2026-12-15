@@ -1,8 +1,9 @@
 from fastapi import APIRouter, Depends, Request
 
+from .. import retention
 from ..db import paginate, write
 from ..models import photos, uuid, works
-from ..storage import library_query, owned, read_file, release_files, unlink_files
+from ..storage import library_query, owned, read_file, release_files
 from . import Page, PageSize
 from .auth import user_id
 
@@ -36,5 +37,6 @@ def remove(work_id: str, request: Request, uid: str = Depends(user_id)):
     with write(request.app.state.engine) as conn:
         item = owned(conn, works, uid, work_id)
         conn.execute(works.delete().where(works.c.id == work_id))
-        paths = release_files(conn, [item["file_id"]])
-    unlink_files(request.app.state.settings.data, paths)
+        tickets = release_files(conn, [item["file_id"]])
+    retention.drain(request.app.state.engine, request.app.state.settings.data, tickets)
+# JJ-A04-v1 6fd802367a3ba0e4b3a6cf2f1c7608b8a74b50e4 648e493afa0fad07347f8cb7c5ebd84f21c299ee6919cd0126d749c552cd3b87

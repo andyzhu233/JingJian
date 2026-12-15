@@ -20,7 +20,7 @@
       "license": {
         "identifier": "Apache-2.0",
         "url": "https://github.com/Zeyi-Lin/HivisionIDPhotos/blob/5c191e2577f14755a69d9df6db415fab23aca484/LICENSE",
-        "notes": "上游仓库声明的许可；官方 release 未单列该 ONNX 的权重许可。源码副本仅移除 Gradio 演示导入，详见 models/hivision/source/LOCAL_CHANGES.txt。"
+        "notes": "上游仓库声明的许可；官方 release 未单列该 ONNX 的权重许可。源码副本移除 Gradio 演示导入并修复 Windows 中文目录下调色表的读取，详见 models/hivision/source/LOCAL_CHANGES.txt。"
       },
       "artifacts": [
         {
@@ -204,7 +204,7 @@
       "hivision/plugin/beauty/handler.py": "3977e8c35524d5c7089d8cc818136cf03ac583f03ef0e2549dc1be95a9def06c",
       "hivision/plugin/beauty/lut/lut_origin.png": "ada593c093aeed581789631acc8e4ffc555f5bd59c15ecb3969f829eeaaa4b6c",
       "hivision/plugin/beauty/thin_face.py": "e119ad4866a64858af4f8977ace495a449fb3c3ee3a406a73874bb4461f4f92a",
-      "hivision/plugin/beauty/whitening.py": "60808d5ed91c0bff874a1e6c9bb8b582d66d6c2fffcc012b9c10d5ee3af88d09",
+      "hivision/plugin/beauty/whitening.py": "930a60e7ff2695de6ce8e57fecf60c68f7291a07bdc6a94361eff42512ea798e",
       "hivision/plugin/font/.gitkeep": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "hivision/plugin/font/青鸟华光简琥珀.ttf": "d56e625f65cd5c73485e31831a46c612a0b680d2db103886527086fef3d74256",
       "hivision/plugin/template/assets/template_1.png": "faccd7191d670768aa9cd360ba5a12d88e0ef2f872cdd880cf1232db67f9028c",
@@ -213,10 +213,10 @@
       "hivision/plugin/template/template_calculator.py": "6d4bab7e250c683ca759890ff1fccf45cd6ef76b463710c59082c7b912ded500",
       "hivision/plugin/watermark.py": "d83625ec912d6dd4c2b84b753cfeba5e658426aa922bc19228d7c2d26d183f4a",
       "hivision/utils.py": "e084449cc3a71287d18068ccb905b35fa669af0f1ab0ebb74d0dc0d7d258e7c6",
-      "LOCAL_CHANGES.txt": "18aa0afe1e6ffe64b1ad5b15c180558afdfdc8a283bc322ba821527b87e1f7ee",
+      "LOCAL_CHANGES.txt": "5ce44b423885237cc9aa3c0d1de809b8f64ca6baefe9c73b259ad8eec09badc7",
       "UPSTREAM_REVISION": "081b9773356643ccc2188db3db74cfd403f9373d846e9ebc36b86e54445272ef"
     },
-    "local_changes": "Upstream: https://github.com/Zeyi-Lin/HivisionIDPhotos\nRevision: 5c191e2577f14755a69d9df6db415fab23aca484\n\nCPU smoke snapshot changes:\n- plugin/beauty/__init__.py: omit the eager BeautyTools export, which imports the Gradio grind_skin demo.\n- plugin/beauty/whitening.py: remove the Gradio import and standalone demo block.\nThe IDCreator, MODNet, MTCNN, cropping, and background composition algorithms are unchanged.\nNo Gradio, BiRefNet weights, PyTorch or CUDA dependencies are installed for this smoke test.\n",
+    "local_changes": "Upstream: https://github.com/Zeyi-Lin/HivisionIDPhotos\nRevision: 5c191e2577f14755a69d9df6db415fab23aca484\n\nCPU smoke snapshot changes:\n- plugin/beauty/__init__.py: omit the eager BeautyTools export, which imports the Gradio grind_skin demo.\n- plugin/beauty/whitening.py: remove the Gradio import and standalone demo block.\n- Windows: load the unchanged PNG lookup table through NumPy and cv2.imdecode for Unicode paths.\nThe IDCreator, MODNet, MTCNN, cropping, and background composition algorithms are unchanged.\nNo Gradio, BiRefNet weights, PyTorch or CUDA dependencies are installed for this smoke test.\n",
     "revision_file_text": "5c191e2577f14755a69d9df6db415fab23aca484\r\n"
   },
   "human_parser_metadata": {

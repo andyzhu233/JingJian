@@ -3,10 +3,11 @@ from threading import Lock
 
 from fastapi import Response
 from PIL import Image, ImageOps, UnidentifiedImageError
-from sqlalchemy import exists, select
+from sqlalchemy import select
 
+from . import retention
 from .api import not_found, problem
-from .models import files, job_inputs, photos, templates, uuid, works
+from .models import files, job_inputs, uuid
 
 MAX_BYTES = 20 * 1024 * 1024
 MAX_PIXELS = 40_000_000
@@ -56,7 +57,9 @@ def store_upload(stream, root, uid):
 
 def owned(conn, table, uid, item_id):
     row = (
-        conn.execute(select(table).where(table.c.user_id == uid, table.c.id == item_id))
+        conn.execute(
+            retention.restrict(select(table), table).where(table.c.user_id == uid, table.c.id == item_id)
+        )
         .mappings()
         .one_or_none()
     )
@@ -67,9 +70,12 @@ def owned(conn, table, uid, item_id):
 
 def library_query(table, uid):
     return (
-        select(table, files.c.width, files.c.height, files.c.mime_type, files.c.size_bytes)
+        select(
+            table, files.c.width, files.c.height, files.c.mime_type, files.c.size_bytes,
+            retention.expires_at(table),
+        )
         .join(files, table.c.file_id == files.c.id)
-        .where(table.c.user_id == uid)
+        .where(table.c.user_id == uid, retention.visible(table))
         .order_by(table.c.created_at.desc(), table.c.id.desc())
     )
 
@@ -78,21 +84,16 @@ def read_file(request, table, uid, item_id):
     with _file_access, request.app.state.engine.connect() as conn:
         row = owned(conn, table, uid, item_id)
         file = owned(conn, files, uid, row["file_id"])
-        content = (request.app.state.settings.data / file["path"]).read_bytes()
+        try:
+            content = (request.app.state.settings.data / file["path"]).read_bytes()
+        except FileNotFoundError:
+            raise not_found() from None
     return Response(content, media_type=file["mime_type"], headers={"Cache-Control": "private, no-store"})
 
 
 def release_files(conn, ids):
-    paths = []
-    for fid in set(ids):
-        refs = [
-            ~exists().where(col == fid)
-            for col in (photos.c.file_id, works.c.file_id, job_inputs.c.file_id, templates.c.asset_file_id)
-        ]
-        path = conn.scalar(files.delete().where(files.c.id == fid, *refs).returning(files.c.path))
-        if path is not None:
-            paths.append(path)
-    return paths
+    # Return durable tickets, never paths. Drain only after the logical deletion commits.
+    return retention.queue_files(conn, ids)
 
 
 def drop_inputs(conn, jid):
@@ -105,3 +106,4 @@ def unlink_files(root: Path, paths):
     with _file_access:
         for path in paths:
             (root / path).unlink(missing_ok=True)
+# JJ-A04-v1 9a3a4e1de27262b29bbdc224b8a17925573bbf7c a3b8ed0c8efe4dfa3ff9f6b2d52e59eaa34284b6e40cced37ed7392da92b2748

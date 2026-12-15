@@ -3,13 +3,15 @@ from pydantic import BaseModel
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
+from .. import audit
 from ..db import paginate, write
-from ..models import api_usage, jobs, templates
+from ..models import api_usage, jobs
 from . import Page, PageSize, not_found
 from .auth import admin_id
 from .templates import gpu_health
 
 router = APIRouter(prefix="/admin", dependencies=[Depends(admin_id)])
+audit.bind(router, admin_id)
 
 
 class Availability(BaseModel):
@@ -21,11 +23,11 @@ class Switch(BaseModel):
 
 
 @router.patch("/templates/{template_id}/availability")
-def availability(template_id: str, body: Availability, request: Request):
+def availability(
+    template_id: str, body: Availability, request: Request, actor: str = Depends(admin_id)
+):
     with write(request.app.state.engine) as conn:
-        if not conn.execute(
-            templates.update().where(templates.c.id == template_id).values(available=body.available)
-        ).rowcount:
+        if not audit.availability(conn, actor, template_id, body.available):
             raise not_found()
     return {"id": template_id, "available": body.available}
 
@@ -65,9 +67,8 @@ def usage(request: Request, page: Page = 1, page_size: PageSize = 20):
 
 
 @router.put("/portrait-switch")
-def portrait_switch(body: Switch, request: Request):
-    with write(request.app.state.engine):
-        request.app.state.settings.set_portrait_enabled(body.enabled)
+def portrait_switch(body: Switch, request: Request, actor: str = Depends(admin_id)):
+    audit.switch(request.app.state.engine, request.app.state.settings, actor, body.enabled)
     return body
 
 
@@ -90,3 +91,4 @@ async def health(request: Request):
             "model": settings.model,
         },
     }
+# JJ-A04-v1 024b69266163d2f1036cc47079c5c18a52426f21 4c4fa0c1c662c6c334edb00b7208de4655e3e5942a45081125db567b348abfc9
