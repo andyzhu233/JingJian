@@ -56,7 +56,10 @@ else:
     face_detector.mtcnn = MTCNN()
     creator = IDCreator()
     report.update(model_load_seconds=time.perf_counter() - started, providers=human_matting.HIVISION_MODNET_SESS.get_providers())
-    image = cv2.imread(str(OUT / "step1_fashn.png"))
+    stage_one = OUT / "step1_fashn.png"
+    image = cv2.imdecode(np.fromfile(stage_one, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if image is None:
+        raise ValueError("Could not decode the first-stage PNG")
     started = time.perf_counter()
     result = creator(image, size=(413, 295))
     report["inference_seconds"] = time.perf_counter() - started
@@ -69,3 +72,4 @@ else:
     report["processing_and_export_seconds"] = time.perf_counter() - started
 (OUT / f"{stage}_metrics.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
 print(json.dumps(report, indent=2), flush=True)
+# JJ-A04-v1 8f40fd463131e14b710e252113385c93e735b5ab a794cfd0b0d22c5a8d340835375faf6de9014afeb33dd3811f6d322db4a05ebd

@@ -2,6 +2,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, Request, UploadFile
 
+from .. import retention
 from ..db import paginate, write
 from ..models import files, photos, uuid
 from ..storage import (
@@ -53,5 +54,6 @@ def remove(photo_id: str, request: Request, uid: str = Depends(user_id)):
     with write(request.app.state.engine) as conn:
         item = owned(conn, photos, uid, photo_id)
         conn.execute(photos.delete().where(photos.c.id == photo_id))
-        paths = release_files(conn, [item["file_id"]])
-    unlink_files(request.app.state.settings.data, paths)
+        tickets = release_files(conn, [item["file_id"]])
+    retention.drain(request.app.state.engine, request.app.state.settings.data, tickets)
+# JJ-A04-v1 1ecfd76104e50ccf891ba3385a492f805f3f6119 2b76eed1cf258f2d0e32f12cebbddde469c945066d4e91430843b0fe42dbe7d8
