@@ -6,11 +6,12 @@ import httpx
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException
 
 from .api import admin, auth, jobs, photos, templates, works
-from .config import Settings
+from .config import ROOT, Settings
 from .db import initialize, open_engine
 from .jobs import Scheduler
 
@@ -103,6 +104,15 @@ def create_app(settings=None, *, transport=None):
     for module in (auth, photos, templates, jobs, works, admin):
         api.include_router(module.router)
     app.include_router(api)
+
+    frontend = ROOT / "frontend"
+    if (frontend / "index.html").is_file():
+        app.mount("/studio", StaticFiles(directory=frontend), name="studio")
+
+        @app.get("/", include_in_schema=False)
+        def home():
+            return FileResponse(frontend / "index.html")
+
     return app
 
 

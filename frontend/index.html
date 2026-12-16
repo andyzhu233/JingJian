@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>镜间 · 校园 AI 照相馆</title>
+<link rel="icon" href="/studio/mark.svg">
+<link rel="stylesheet" href="/studio/style.css">
+<script type="module" src="/studio/app.js"></script>
+</head>
+<body>
+<svg aria-hidden="true" style="display:none" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="magic" viewBox="0 0 24 24"><path d="M10 4c1 7 2 8 9 9-7 1-8 2-9 9-1-7-2-8-9-9 7-1 8-2 9-9ZM19 1v6m-3-3h6m-2 13v4m-2-2h4"/></symbol>
+  <symbol id="id" viewBox="0 0 24 24"><rect x="3" y="2" width="18" height="20" rx="3"/><circle cx="12" cy="9" r="3.1"/><path d="M6.7 18c.9-5.2 9.7-5.2 10.6 0"/></symbol>
+  <symbol id="shirt" viewBox="0 0 24 24"><path d="m8 3-6.8 4 2.7 5L7 10v11h10V10l3.1 2 2.7-5L16 3c-.5 4.5-7.5 4.5-8 0Z"/></symbol>
+  <symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9 9a3 3 0 1 1 5 2.2c-1 .9-2 1-2 2.5M12 17h.01"/></symbol>
+  <symbol id="upload" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M3 15v4q0 2 2 2h14q2 0 2-2v-4"/></symbol>
+  <symbol id="picture" viewBox="0 0 24 24"><rect x="2.5" y="3" width="19" height="18" rx="3"/><circle cx="8" cy="9" r="2"/><path d="m3 18 4-4 3 3 6-6 5 5"/></symbol>
+  <symbol id="camera" viewBox="0 0 24 24"><path d="M2 8q0-2 2-2h3l2-3h6l2 3h3q2 0 2 2v10q0 2-2 2H4q-2 0-2-2Z"/><circle cx="12" cy="13" r="4"/></symbol>
+  <symbol id="user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-8 16-8 16 0"/></symbol>
+</svg>
+<header class="wrap">
+  <a class="brand" href="#home"><img src="/studio/mark.svg" alt="">镜间<span>JingJian</span></a>
+  <nav><a href="#home">首页</a><a href="#id_photo">创作台</a><a href="#styles">风格馆</a><a href="#works">我的作品</a></nav>
+  <div class="row actions"><button id="guide" aria-label="使用指南"><svg><use href="#help"/></svg><span>使用指南</span></button>
+    <button class="primary" id="account">登录 / 注册</button></div>
+</header>
+<main class="wrap">
+  <div id="home">
+    <section class="hero">
+      <div class="kicker">JINGJIAN PHOTO STUDIO</div>
+      <h1>定格你的<span>每一面</span></h1>
+      <p>校园 AI 照相馆，从一张照片开始。</p>
+      <a href="#id_photo" class="primary"><svg><use href="#magic"/></svg>开始创作</a>
+    </section>
+    <h2>创作工具 <em>Tools</em></h2>
+    <div class="tools">
+      <a href="#id_photo"><i></i><svg><use href="#id"/></svg><strong>智能证件照</strong><span>精准抠图 · 一键换底</span></a>
+      <a href="#virtual_tryon"><i></i><svg><use href="#shirt"/></svg><strong>虚拟试穿</strong><span>上传上装 · 预览穿搭</span></a>
+      <a href="#portrait"><i></i><svg><use href="#magic"/></svg><strong>AI 写真</strong><span>多种风格 · 个性人像</span></a>
+    </div>
+  </div>
+  <section id="styles">
+    <div class="heading"><h2>写真风格 <em>Styles</em></h2><a href="#styles" id="all">查看全部</a></div>
+    <div class="gallery" id="posters"></div>
+  </section>
+  <section id="studio" hidden>
+    <div class="heading"><h2>创作台 <em>Studio</em></h2></div>
+    <div class="tabs"><a href="#id_photo">智能证件照</a><a href="#virtual_tryon">虚拟试穿</a><a href="#portrait">AI 写真</a></div>
+    <form id="editor" class="editor">
+      <div class="canvas">
+        <div id="drop">
+          <button type="button" id="choose"><svg><use href="#upload"/></svg><strong>上传人物照片</strong><span>点击选择或拖入照片</span></button>
+          <small>JPG、PNG 或 WebP，单张不超过 20 MB</small>
+        </div>
+        <img id="source" hidden alt="已选人像">
+        <input id="file" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+        <div class="row"><button type="button" id="replace" hidden>更换照片</button>
+          <button type="button" id="pick"><svg><use href="#picture"/></svg>从照片库选择</button></div>
+      </div>
+      <div class="panel">
+        <h3 id="toolTitle"></h3>
+        <div id="notice" class="hint" hidden></div>
+        <div id="settings"></div>
+        <button class="primary wide" id="submit"><svg><use href="#magic"/></svg><span>开始制作</span></button>
+      </div>
+    </form>
+  </section>
+  <section id="library" hidden>
+    <h2>我的作品 <em>Collection</em></h2>
+    <div class="tabs"><a href="#works">作品库</a><a href="#photos">照片库</a><a href="#jobs">制作记录</a></div>
+    <div id="items"></div>
+  </section>
+</main>
+<footer class="wrap">镜间 · 校园 AI 照相馆<span>JINGJIAN STUDIO</span></footer>
+<dialog aria-labelledby="title"><button aria-label="关闭" id="close">×</button><h3 id="title"></h3><div id="body"></div><p role="alert" id="error"></p></dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>
