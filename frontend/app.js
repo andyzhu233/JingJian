@@ -1,11 +1,11 @@
 const $=s=>document.querySelector(s), dialog=$('dialog'), body=$('#body'), form=$('#editor')
 const modes={id_photo:'智能证件照',virtual_tryon:'虚拟试穿',portrait:'AI 写真'}
 const names={standard:'标准证件照',transparent:'透明底 PNG',print_layout:'六寸排版',portrait:'AI 写真',tryon:'虚拟试穿',mock_preview:'模拟预览'}
-const states={running:'制作中',queued:'等待处理',succeeded:'已完成',failed:'制作失败',cancelled:'已取消',unknown:'待核对'}
+const states={running:'制作中',queued:'等待处理',succeeded:'制作完成',failed:'制作失败',cancelled:'已取消',unknown:'待核对'}
 const styles=['商务精英','复古胶片','时尚杂志','新中式']
 const esc=s=>String(s).replace(/[<>&"']/g,c=>`&#${c.charCodeAt()};`)
 const url=(type,id)=>`/api/v1/${type}/${id}/file`
-let session={},templates=[],caps={},route,person,timer,poll,rev=0,pending
+let session={},templates=[],caps={},route,person,timer,rev=0,pending
 function note(msg){
  if(dialog.open){$('#error').textContent=msg;return}
  $('#toast').textContent=msg
@@ -14,7 +14,7 @@ function note(msg){
  timer=setTimeout(()=>$('#toast').hidden=true,4000)
 }
 function show(title,content,large=false){
- clearTimeout(poll)
+ dialog.classList.remove('profile')
  $('#title').textContent=title
  $('#error').textContent=''
  body.innerHTML=content
@@ -23,7 +23,80 @@ function show(title,content,large=false){
  dialog.scrollTop=0
 }
 $('#close').onclick=()=>dialog.close()
-dialog.onclose=()=>clearTimeout(poll)
+// 任务跟随当前账号，不依赖进度弹窗是否打开。
+const tracking=new Map()
+const notices=[]
+const busy=job=>['queued','running'].includes(job.status)
+const storageKey=()=> 'jingjian.jobs.'+session.user.id
+let noticeTimer
+function remember(){
+ try{sessionStorage.setItem(storageKey(),JSON.stringify([...tracking.keys()]))}catch{}
+}
+function displayNotice(){
+ if(!notices.length || dialog.open || document.hidden || !$('#completion').hidden)return
+ const job=notices.shift()
+ const box=$('#completion')
+ box.querySelector('span').textContent=modes[job.type]+'制作完成'+(job.mock?'（模拟）':'')
+ box.hidden=false
+ function dismiss(){
+  clearTimeout(noticeTimer)
+  box.hidden=true
+  displayNotice()
+ }
+ box.querySelector('.view').onclick=()=>{progress(job);dismiss()}
+ box.querySelector('.dismiss').onclick=dismiss
+ noticeTimer=setTimeout(dismiss,8000)
+}
+dialog.addEventListener('close',displayNotice)
+document.addEventListener('visibilitychange',displayNotice)
+function track(id,delay=2000){
+ if(tracking.has(id))return
+ const entry={start:Date.now()}
+ tracking.set(id,entry)
+ remember()
+ async function check(){
+  let job
+  try{job=await api('jobs/'+encodeURIComponent(id))}
+  catch(err){
+   if(tracking.get(id)!==entry)return
+   if(err.status===404){tracking.delete(id);remember();return}
+   entry.timer=setTimeout(check,10000)
+   return
+  }
+  if(tracking.get(id)!==entry)return
+  const open=dialog.open && $('dialog .job-progress')?.dataset.job===id
+  if(busy(job)){
+   if(open)$('#title').textContent=modes[job.type]+' · '+states[job.status]
+   entry.timer=setTimeout(check,Date.now()-entry.start<30000?2000:5000)
+   return
+  }
+  tracking.delete(id)
+  remember()
+  if(open)progress(job)
+  if(dialog.open && dialog.classList.contains('profile'))loadProfile()
+  if(job.status==='succeeded' && (!open || document.hidden)){
+   notices.push(job)
+   displayNotice()
+  }
+  if(route==='jobs'||(route==='works'&&job.status==='succeeded'))list(route,libraryPage)
+ }
+ entry.timer=setTimeout(check,delay)
+}
+function resetTracking(){
+ for(const item of tracking.values())clearTimeout(item.timer)
+ tracking.clear()
+ notices.length=0
+ clearTimeout(noticeTimer)
+ $('#completion').hidden=true
+}
+async function resumeTracking(){
+ const owner=session.user
+ let ids=[]
+ try{ids=JSON.parse(sessionStorage.getItem(storageKey())||'[]')}catch{}
+ if(Array.isArray(ids))for(const id of ids)track(id,0)
+ const data=await api('jobs?page_size=100')
+ if(session.user===owner)for(const job of data.items)if(busy(job))track(job.id)
+}
 $('#guide').onclick=()=>show('使用指南',`<h4>选择照片</h4><p>注册或登录后上传有权使用的照片。建议使用光线均匀、头顶留白、双肩完整的正面单人照。</p><h4>开始创作</h4><p>证件照可换底色和尺寸。试穿可选上装或上传服装图片。写真可选择风格或描述画面。标注模拟的功能只返回原图预览。</p><h4>查看成片</h4><p>在「我的作品」下载成片、查看制作记录，或另存至照片库继续使用。</p>`)
 window.onunhandledrejection=e=>note(e.reason.message||'操作失败，请稍后重试')
 async function api(path,data,key){
@@ -38,20 +111,23 @@ async function api(path,data,key){
  const res=await r.json()
  if(!r.ok){
    if(['INVALID_CSRF','UNAUTHENTICATED'].includes(res.error?.code)){dialog.close();await restore()}
-   throw Error(res.error?.message||'连接失败')
+   throw Object.assign(Error(res.error?.message||'连接失败'),{status:r.status})
  }
  return res
 }
 async function restore(next){
+ resetTracking()
  session=next||await api('auth/session')
  person=pending=null
  templates=[]
  caps={}
- $('#account').innerHTML=session.user?`<span>${esc(session.user.username)}</span>`:'登录 / 注册'
+ $('#account').classList.toggle('signed-in',!!session.user)
+ $('#account').innerHTML=session.user?avatar(session.user)+`<span>${esc(session.user.username)}</span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>`:'登录 / 注册'
  if(session.user){
    const data=await api('templates?page_size=100')
    templates=data.items
    caps=data.capabilities
+   resumeTracking().catch(()=>note('暂时无法读取制作记录'))
  }
  render()
 }
@@ -73,16 +149,70 @@ function login(register=false){
    }finally{b.disabled=false}
  }
 }
-$('#account').onclick=()=>{
- if(!session.user)return login()
- show(session.user.username,`<a class="outline wide" href="#photos">我的照片库</a><button class="primary wide" id="logout">退出登录</button>`)
- $('dialog a').onclick=()=>dialog.close()
- $('#logout').onclick=async()=>{
-  const data=await api('auth/logout',{})
-  dialog.close()
-  location.hash='home'
-  await restore(data)
+function avatar(user){
+ const initial=Array.from(user.username)[0].toUpperCase()
+ return `<b class="avatar" aria-hidden="true">${esc(initial)}</b>`
+}
+const profileStats=[['photos','照片库'],['works','作品库'],['jobs','制作记录']]
+function openProfile(){
+ const user=session.user
+ if(!user)return login()
+ show('个人中心',`
+  <div class="profile-cover">
+   <div class="profile-name">${avatar(user)}<div><strong>${esc(user.username)}</strong>
+    <small><svg><use href="#camera"/></svg>${user.is_admin?'管理员':'镜间用户'}</small></div></div>
+  </div>
+  <div class="profile-content">
+   <div class="stats">${profileStats.map(([key,name])=>`<a href="#${key}"><b data-total="${key}">—</b>${name}</a>`).join('')}</div>
+   <div class="recent-title"><strong>最近作品</strong><a href="#works">查看全部</a></div>
+   <div class="recent" aria-live="polite"><small>正在加载作品…</small></div>
+   <div class="profile-tools">
+    <a class="primary" href="#id_photo"><svg><use href="#magic"/></svg>开始创作</a>
+    <a class="outline" href="#styles"><svg><use href="#picture"/></svg>浏览风格</a>
+   </div>
+   <div class="profile-footer">
+    <button id="profile-help"><svg><use href="#help"/></svg>使用指南</button>
+    <button id="logout"><svg viewBox="0 0 24 24"><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5M9 12h12m-4-4 4 4-4 4"/></svg>退出登录</button>
+   </div>
+  </div>`)
+ dialog.classList.add('profile')
+ body.querySelectorAll('a').forEach(a=>a.onclick=()=>dialog.close())
+ $('#profile-help').onclick=()=>$('#guide').click()
+ $('#logout').onclick=async e=>{
+  const btn=e.currentTarget
+  btn.disabled=true
+  try{
+   const data=await api('auth/logout',{})
+   dialog.close()
+   body.replaceChildren()
+   location.hash='home'
+   await restore(data)
+  }finally{btn.disabled=false}
  }
+ loadProfile()
+}
+$('#account').onclick=openProfile
+
+async function loadProfile(){
+ const recent=$('.recent')
+ const owner=session.user
+ const results=await Promise.allSettled(profileStats.map(([key])=>api(key+'?page_size='+(key==='works'?4:1))))
+ if(!recent.isConnected||owner!==session.user||!dialog.open)return
+ results.forEach((res,i)=>{
+  if(res.status==='fulfilled')$(`[data-total="${profileStats[i][0]}"]`).textContent=res.value.total.toLocaleString()
+ })
+ if(results.some(r=>r.status==='rejected')){
+  recent.innerHTML='<button class="link">部分内容加载失败，点击重试</button>'
+  recent.querySelector('button').onclick=loadProfile
+  return
+ }
+ const works=results[1].value.items
+ if(!works.length){
+  recent.innerHTML='<div class="first-work"><svg><use href="#camera"/></svg><span>还没有作品，来拍第一张吧</span></div>'
+  return
+ }
+ recent.innerHTML=works.map(w=>`<button class="thumb"><img src="${url('works',w.id)}" alt="${esc(names[w.kind]||'作品')}"></button>`).join('')
+ recent.querySelectorAll('button').forEach((btn,i)=>btn.onclick=()=>detail('works',works[i],openProfile))
 }
 function render(){
  rev++
@@ -208,6 +338,7 @@ form.onsubmit=async e=>{
  e.preventDefault()
  if(!session.user)return login()
  if(!person)return note('请先上传或选择人物照片')
+ const owner=session.user
  const seq=rev,request={type:route,inputs:[{role:'person',photo_id:person.id}],params:{}}
  $('#submit').disabled=true
  try{
@@ -230,19 +361,23 @@ form.onsubmit=async e=>{
   const signature=JSON.stringify(request)
   if(pending?.signature!==signature)pending={signature,key:crypto.randomUUID()}
   const job=await api('jobs',request,pending.key)
+  if(owner!==session.user)return
   pending=null
+  if(busy(job))track(job.id)
   if(seq===rev)progress(job)
+  else if(job.status==='succeeded'){notices.push(job);displayNotice()}
  }finally{if(seq===rev)$('#submit').disabled=false}
 }
 function thumbnail(type,p){
  const name=type==='photos'?p.name:names[p.kind]||'作品'
  return `<div><button class="thumb" data-item="${p.id}"><img loading="lazy" src="${url(type,p.id)}" alt="${esc(name)}"></button><span class="caption">${esc(name)}</span>${p.width?`<small>${p.width} × ${p.height} px</small>`:''}</div>`
 }
-function progress(job,start=Date.now()){
- const waiting=['queued','running'].includes(job.status)
+function progress(job){
+ const waiting=busy(job)
+ if(waiting)track(job.id)
  show(`${modes[job.type]} · ${states[job.status]}`,`
  ${job.mock?'<p class="hint">模拟任务，仅返回原图预览。</p>':''}
- ${waiting?'<p>可关闭窗口，稍后在「制作记录」查看进度。</p><progress></progress>':''}
+ ${waiting?`<p>可以关闭此弹窗，制作完成后会在站内提醒你。</p><div class="job-progress" role="progressbar" aria-labelledby="title" data-job="${esc(job.id)}"></div>`:''}
  ${job.error?`<p>${esc(job.error.message||job.error)}</p>`:''}
  ${job.status==='unknown'?'<p>请先核对云端受理情况，避免重复付费。</p>':''}
  ${job.warnings.filter(s=>!s.includes('Mock')).map(s=>`<p>${esc(s)}</p>`).join('')}
@@ -251,18 +386,11 @@ function progress(job,start=Date.now()){
  <a href="#works" class="outline wide">查看作品库</a>`,true)
  body.querySelector('a').onclick=()=>dialog.close()
  body.querySelectorAll('[data-item]').forEach((b,i)=>b.onclick=()=>detail('works',job.works[i],()=>progress(job)))
- if(waiting){
-  const marker=$('progress')
-  poll=setTimeout(async()=>{
-   const result=await api('jobs/'+job.id)
-   if(dialog.open&&marker.isConnected)progress(result,start)
-  },Date.now()-start<30000?2000:5000)
- }
 }
 function detail(type,p,back){
  const work=type==='works',name=work?names[p.kind]||'作品':p.name,src=url(type,p.id)
  show(name,`<img class="preview" src="${src}" alt="照片预览"><div class="row">
- ${back?'<button id="back">返回结果</button>':''}
+ ${back?`<button id="back">${back===openProfile?'返回个人中心':'返回结果'}</button>`:''}
  <a class="primary" href="${src}" download="${esc(name)}">下载</a>
  <button class="outline" id="again">${work?'另存到照片库':'用于创作'}</button></div>`,true)
  if(back)$('#back').onclick=back
@@ -279,13 +407,16 @@ function detail(type,p,back){
   catch(err){b.disabled=false;throw err}
  }
 }
+let libraryPage=1,libraryRequest=0
 async function list(type,page=1,pick=false){
+ const request=pick?null:++libraryRequest
+ if(!pick)libraryPage=page
  const seq=rev
  if(pick)show('选择人物照片','',true)
  const target=pick?body:$('#items')
  target.innerHTML='<p>正在加载…</p>'
  const data=await api(`${type}?page_size=12&page=${page}`)
- if(seq!==rev||(pick&&$('#title').textContent!=='选择人物照片'))return
+ if(seq!==rev||(!pick&&request!==libraryRequest)||(pick&&$('#title').textContent!=='选择人物照片'))return
  if(!data.total){
   target.innerHTML=`<div class="empty">还没有${{photos:'照片',works:'作品',jobs:'制作记录'}[type]}<a class="outline" href="#id_photo">开始创作</a></div>`
   target.querySelector('a').onclick=()=>dialog.close()

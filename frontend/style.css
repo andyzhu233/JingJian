@@ -1,6 +1,11 @@
 *{box-sizing:border-box}
 :root{--ink:#172c2d;--teal:#09685f;--muted:#5e7170;--line:#dee7e4;--wash:#eff6f4;accent-color:var(--teal)}
 body{margin:0;color:var(--ink);background:#fdfefc;font:1rem/1.55 "Microsoft YaHei","PingFang SC",sans-serif}
+/* Keep the insertion caret on editable fields only. */
+body{cursor:default;caret-color:transparent}
+input:read-write,textarea:read-write,[contenteditable="true"]{cursor:text;caret-color:auto}
+input[readonly],textarea[readonly]{cursor:default;caret-color:transparent}
+select,input:is([type=checkbox],[type=radio],[type=file]){cursor:pointer}
 [hidden]{display:none!important}
 button,input,select,textarea{font:inherit;color:inherit}
 button,a{cursor:pointer;text-decoration:none;color:inherit;transition:color .2s,background .2s,box-shadow .2s}
@@ -138,3 +143,85 @@ h1{font-size:2.1rem;line-height:1.15;margin-top:16px}h1 span{display:block}.hero
 .record{gap:8px;font-size:.9rem}.record small{order:3;width:100%}footer span{display:none}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}.poster.soft{background:url(tools.webp) right center/300% 100%}.poster.custom{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:14px;color:var(--teal)}.custom:after{display:none}.custom svg{width:35px;height:35px}
+
+#completion{position:fixed;z-index:12;top:20px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:12px;width:max-content;max-width:94vw;padding:12px 14px 12px 18px;border:1px solid #cde6dc;border-radius:16px;color:#144e46;background:#f4fffb;box-shadow:0 8px 32px #17383426}
+#completion span{font-weight:600}
+#completion .view{flex:none;background:var(--teal);color:white;padding:7px 14px;font-size:.9rem;border-radius:22px}
+#completion .dismiss{font:22px Arial;width:28px;height:32px}
+@media(max-width:500px){#completion{gap:7px;font-size:.9rem;padding:10px}#completion .view{padding:7px 10px}}
+
+/* Two identical bands keep the loop continuous even when job status is polled. */
+.job-progress {
+  height: 8px;
+  margin: 22px 0 16px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: #e1efec;
+}
+.job-progress::before {
+  content: "";
+  display: block;
+  width: 200%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent 18%, #8bd4c3 35%, var(--teal) 52%, #279f8d 61%, transparent 72%) 0 0 / 50% 100%;
+  animation: studio-glide 2.2s linear infinite;
+}
+@keyframes studio-glide {
+  from { transform: translate3d(-50%,0,0); }
+  to { transform: translate3d(0,0,0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .job-progress::before { animation: none; }
+}
+
+/* Account menu */
+.avatar {
+ display:grid; place-items:center; flex:none; border-radius:50%;
+ background:linear-gradient(140deg,#21998b,#07534e); color:white;
+ width:32px; height:32px; font:600 1rem Georgia,serif;
+}
+#account.signed-in{background:var(--wash);color:#154f49;padding:5px 13px 5px 5px;gap:9px}
+#account.signed-in svg{width:16px}
+dialog.profile{width:min(470px,94vw);border:0;padding:0;--gutter:28px}
+.profile #title{position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
+.profile #close{background:#ffffffcf;width:32px;height:32px;z-index:1}
+.profile #close:hover{background:white}
+.profile-cover{
+ background:linear-gradient(95deg,#fffdf5b5,#ffffff08),url(coast.webp) left 82%/185% auto no-repeat,#dcefeb;
+ padding:36px var(--gutter) 47px;
+}
+.profile-name{display:flex;gap:16px;align-items:center;padding-right:20px}
+.profile-name .avatar{width:76px;height:76px;font-size:2.2rem;border:4px solid white;box-shadow:0 5px 18px #16474024}
+.profile-name div{min-width:0}
+.profile-name strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:1.65rem;line-height:1.35}
+.profile-name small{display:flex;align-items:center;gap:6px;margin-top:5px;color:#255551}
+.profile-name svg,.profile-footer svg{width:17px;height:17px}
+.profile-content{padding:0 var(--gutter)}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:15px 0;margin:-25px 0 25px;background:white;border-radius:17px;box-shadow:0 5px 22px #183a3310;border:1px solid #e7efec}
+.stats a{text-align:center;color:var(--muted);font-size:.9rem}
+.stats a+a{border-left:1px solid var(--line)}
+.stats b{display:block;color:var(--ink);font:600 1.4rem/1.35 Arial;margin-bottom:2px}
+.stats a:hover,.stats a:hover b,.recent-title a{color:var(--teal)}
+.recent-title,.profile-footer{display:flex;align-items:center;justify-content:space-between}
+.recent-title strong{font-size:1.08rem}
+.recent-title a,.profile-footer{font-size:.9rem}
+.recent{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin:12px 0 24px}
+.recent .thumb{border-radius:12px}
+.recent .thumb img{object-fit:cover;object-position:center 32%}
+.recent>:not(.thumb){grid-column:1/-1}
+.first-work{display:flex;align-items:center;justify-content:center;gap:10px;background:#f3f8f6;color:#52736e;border-radius:12px;min-height:92px;font-size:.92rem}
+.profile-tools{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.profile-tools a{padding:12px 0;gap:8px;font-size:.96rem}
+.profile-footer{margin-top:22px;border-top:1px solid var(--line);padding:14px 0;color:var(--muted)}
+.profile-footer button{min-height:34px}
+.profile-footer #logout:hover{color:#b14e38}
+.profile #error{margin:0 var(--gutter) 14px}
+.profile #error:empty{display:none}
+@media(max-width:500px){
+ dialog.profile{--gutter:19px}
+ .profile-cover{padding-top:29px;background-size:cover,195% 100%}
+ .profile-name .avatar{width:64px;height:64px;font-size:1.85rem}
+ .profile-name strong{font-size:1.4rem}
+ .stats{margin-bottom:20px}
+ .recent{gap:7px;margin-bottom:20px}
+}
