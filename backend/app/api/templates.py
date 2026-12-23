@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse
 from sqlalchemy import or_, select
 
-from .. import qwen_provider
+from .. import audit, qwen_provider
 from ..config import CONSENT_VERSION, id_photo_ready
 from ..db import paginate
 from ..models import files, templates, users
@@ -57,6 +57,7 @@ async def listing(
         query = query.where(templates.c.type == type)
     with request.app.state.engine.connect() as conn:
         result = paginate(conn, query, page, page_size)
+        switches = {"virtual_tryon": audit.tryon_enabled(conn), "portrait": settings.portrait_enabled()}
     for item in result["items"]:
         item["preview_url"] = f"/api/v1/templates/{item['id']}/file" if item["asset_file_id"] else None
     gpu = await gpu_health(request)
@@ -69,7 +70,6 @@ async def listing(
                 and settings.api_key
                 and settings.job_budget > 0
                 and settings.daily_budget > 0
-                and settings.portrait_enabled()
             ),
             "execution": "cloud",
             "provider": "bailian",
@@ -81,10 +81,13 @@ async def listing(
     }
     for kind in settings.mock_types:
         caps[kind] = {
-            "available": kind != "portrait" or settings.portrait_enabled(),
+            "available": True,
             "execution": "local",
             "mock": True,
         }
+    for kind, enabled in switches.items():
+        caps[kind]["enabled"] = enabled
+        caps[kind]["available"] &= enabled
     return dict(result, capabilities=caps)
 
 

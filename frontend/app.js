@@ -1,3 +1,4 @@
+import {createAdmin} from './admin.js'
 const $=s=>document.querySelector(s), dialog=$('dialog'), body=$('#body'), form=$('#editor')
 const modes={id_photo:'智能证件照',virtual_tryon:'虚拟试穿',portrait:'AI 写真'}
 const names={standard:'标准证件照',transparent:'透明底 PNG',print_layout:'六寸排版',portrait:'AI 写真',tryon:'虚拟试穿',mock_preview:'模拟预览'}
@@ -120,13 +121,35 @@ async function api(path,data,key,method=data?'POST':'GET'){
 // on screen while waiting for the replacement session.
 const sessionEvents=typeof BroadcastChannel==='function'?new BroadcastChannel('jingjian.session'):null
 let sessionRevision=0
-sessionEvents?.addEventListener('message',()=>{
+const admin=createAdmin({
+ root:$('#adminPanel'), api, dialog, show, note, esc, login,
+ changed:async()=>{
+  sessionEvents?.postMessage('services')
+  await refreshServices()
+ }
+})
+async function refreshServices(){
+ const owner=session.user
+ if(!owner)return
+ const data=await api('templates?page_size=100')
+ if(owner!==session.user)return
+ templates=data.items
+ caps=data.capabilities
+ if(Object.hasOwn(modes,route))showService(caps[route])
+}
+sessionEvents?.addEventListener('message',event=>{
+ if(event.data==='services'){
+  refreshServices().catch(()=>note('请刷新页面查看服务状态'))
+  if(route==='admin')admin.refresh()
+  return
+ }
  restore().catch(()=>note('登录状态已改变，请刷新后重试'))
 })
 async function restore(next){
  const current=++sessionRevision
  rev++
  resetTracking()
+ admin.clear()
  session={}
  pending=null
  selectPhoto(null)
@@ -193,6 +216,7 @@ function openProfile(){
     <a class="primary" href="#id_photo"><svg><use href="#magic"/></svg>开始创作</a>
     <a class="outline" href="#styles"><svg><use href="#picture"/></svg>浏览风格</a>
    </div>
+   ${user.is_admin?'<a id="adminEntry" href="#admin"><svg><use href="#camera"/></svg>管理后台<svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></a>':''}
    <div class="profile-footer">
     <button id="profile-help"><svg><use href="#help"/></svg>使用指南</button>
     <button id="logout"><svg viewBox="0 0 24 24"><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5M9 12h12m-4-4 4 4-4 4"/></svg>退出登录</button>
@@ -241,11 +265,14 @@ function render(){
  rev++
  route=location.hash.slice(1).split('/')[0]
  const studio=Object.hasOwn(modes,route),library=['works','photos','jobs'].includes(route)
- if(!studio&&!library&&route!=='styles')route='home'
+ const management=route==='admin'
+ if(!studio&&!library&&!management&&route!=='styles')route='home'
  $('#homePage').hidden=route!=='home'
  $('#studio').hidden=!studio
  $('#library').hidden=!library
- $('#stylesPage').hidden=studio||library
+ $('#stylesPage').hidden=studio||library||management
+ if(management)admin.open(session.user,location.hash.split('/')[1])
+ else admin.clear()
  $('#all').hidden=route==='styles'
  document.querySelectorAll('nav a,.tabs a').forEach(a=>{
    const active=a.closest('nav')?(studio?'id_photo':library?'works':route):route
@@ -264,19 +291,22 @@ function render(){
  }
 }
 window.onhashchange=()=>{dialog.close();render();window.scrollTo(0,0)}
-function setup(){
- const cap=caps[route]
+function showService(cap){
  $('#toolTitle').textContent=modes[route]
  const unavailable={
   id_photo:'本机证件照模型尚未就绪，请检查 Hivision 文件。',
   virtual_tryon:'本机 GPU 试穿服务尚未就绪，当前可以浏览上装模板。',
   portrait:'云端写真尚未启用，当前可以浏览风格。生成写真需配置阿里云百炼并开启服务。'
  }
- const warning=!session.user?'登录后可上传和制作照片':!cap?.available?unavailable[route]:cap.mock?'模拟模式 · 只返回原图预览，不运行生成模型，不产生云端费用。':''
+ const warning=!session.user?'登录后可上传和制作照片':cap?.enabled===false?modes[route]+'已暂停接单，请稍后再试。':!cap?.available?unavailable[route]:cap.mock?'模拟模式 · 只返回原图预览，不运行生成模型，不产生云端费用。':''
  $('#notice').hidden=!warning
  $('#notice').textContent=warning
  $('#submit').disabled=!!session.user&&!cap?.available
  $('#submit span').textContent=$('#submit').disabled?'暂不可用':cap?.mock?'运行模拟预览':'开始制作'
+}
+function setup(){
+ const cap=caps[route]
+ showService(cap)
  if(route==='id_photo')idOptions()
  else templateOptions(cap)
  selectPhoto(person)
@@ -403,7 +433,7 @@ form.onsubmit=async e=>{
    if(person?.id===request.inputs[0].photo_id)selectPhoto(null)
    note(request.template_id?'照片或模板已不可用，请重新选择。':'照片已到期或已删除，请重新选择。')
   }else note(err.message)
- }finally{if(seq===rev)$('#submit').disabled=false}
+ }finally{if(seq===rev)$('#submit').disabled=!!session.user&&!caps[route]?.available}
 }
 function expiry(p){
  if(!p.expires_at)return ''

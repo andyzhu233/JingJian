@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Header, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import func, select
 
-from .. import qwen_provider, retention
+from .. import audit, qwen_provider, retention
 from ..config import CONSENT_VERSION, id_photo_ready
 from ..db import paginate, write
 from ..models import api_usage, job_inputs, jobs, photos, templates, utc, uuid, works
@@ -225,6 +225,8 @@ def submit(
                     )
                 if not (settings.api_key and settings.api_host):
                     raise problem(503, "PROVIDER_UNAVAILABLE", "百炼未配置或适配器未就绪")
+        if kind == "virtual_tryon" and not audit.tryon_enabled(conn):
+            raise problem(503, "TRYON_DISABLED", "虚拟试穿已暂停接单")
         if kind == "virtual_tryon" and not mock and not settings.worker_token:
             raise problem(503, "WORKER_UNAVAILABLE", "GPU Worker 未配置")
         jid = uuid()

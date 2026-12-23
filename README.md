@@ -18,6 +18,12 @@ python -B -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
 
 `FastAPI` · `SQLite` · `HivisionIDPhotos` · `FASHN VTON v1.5` · `Qwen-Image 3.0` · `Native Windows`
 
+## 管理后台
+
+管理员登录后，从右上角个人中心进入「管理后台」或打开 [管理后台](http://127.0.0.1:8000/#admin)。若首次启动时未设置 `ADMIN_INIT_PASSWORD`，请在数据目录的 `secrets/admin-init.txt` 查看初始凭据。请勿随源码分发该文件。
+
+五个页面提供制作统计、用户查询、到期清理、服务开关与日志筛选。管理员不能通过后台浏览其他用户的私人照片。操作方法和统计口径见 [管理后台手册](docs/admin-console.md)。
+
 ## 核心功能
 
 | 功能 | 能力 |

@@ -1,16 +1,26 @@
-from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Query, Request, Response
+from pydantic import BaseModel, ConfigDict, StrictBool
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from .. import audit
+from .. import audit, management
+from ..config import id_photo_ready
 from ..db import paginate, write
 from ..models import api_usage, jobs
-from . import Page, PageSize, not_found
+from . import Page, PageSize, not_found, problem
 from .auth import admin_id
 from .templates import gpu_health
 
-router = APIRouter(prefix="/admin", dependencies=[Depends(admin_id)])
+
+def private_response(response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
+
+
+router = APIRouter(
+    prefix="/admin", dependencies=[Depends(admin_id), Depends(private_response)]
+)
 audit.bind(router, admin_id)
 
 
@@ -19,12 +29,68 @@ class Availability(BaseModel):
 
 
 class Switch(BaseModel):
-    enabled: bool
+    enabled: StrictBool
+
+
+class CleanupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirm: Literal["expired-only"]
+
+
+@router.get("/overview")
+def overview(request: Request):
+    """汇总有效照片、文件占用、最近七天的真实制作量与清理状态。"""
+    with request.app.state.engine.connect() as conn:
+        conn.exec_driver_sql("BEGIN")
+        return management.overview(
+            conn, auto_running=not request.app.state.cleanup_task.done()
+        )
+
+
+@router.get("/users")
+def list_users(
+    request: Request,
+    q: str = Query("", max_length=80),
+    page: Page = 1,
+    page_size: PageSize = 20,
+):
+    """只提供普通用户的用户名、注册时间和数量统计。"""
+    with request.app.state.engine.connect() as conn:
+        conn.exec_driver_sql("BEGIN")
+        return management.directory(conn, q, page, page_size)
+
+
+@router.get("/cleanup/runs")
+def cleanup_runs(request: Request, page: Page = 1, page_size: PageSize = 20):
+    """按执行顺序倒序列出清理结果，不返回文件信息。"""
+    with request.app.state.engine.connect() as conn:
+        conn.exec_driver_sql("BEGIN")
+        return management.runs(conn, page, page_size)
+
+
+@router.post("/cleanup/run", responses={409: {"description": "已有清理任务正在执行"}})
+def run_cleanup(body: CleanupRequest, request: Request, actor: str = Depends(admin_id)):
+    """按服务端时间执行同一套到期与撤销清理，不接受文件名、指定用户或自定义时间。"""
+    result = request.app.state.cleanup_runner.run("manual", actor)
+    if result is None:
+        raise problem(409, "CLEANUP_BUSY", "正在清理，请稍后刷新记录")
+    return result
+
+
+@router.put("/tryon-switch")
+def tryon_switch(body: Switch, request: Request, actor: str = Depends(admin_id)):
+    """控制新提交的试穿任务，保留已受理任务。"""
+    with write(request.app.state.engine) as conn:
+        audit.switch_tryon(conn, actor, body.enabled)
+    return body
 
 
 @router.patch("/templates/{template_id}/availability")
 def availability(
-    template_id: str, body: Availability, request: Request, actor: str = Depends(admin_id)
+    template_id: str,
+    body: Availability,
+    request: Request,
+    actor: str = Depends(admin_id),
 ):
     with write(request.app.state.engine) as conn:
         if not audit.availability(conn, actor, template_id, body.available):
@@ -55,7 +121,10 @@ def failed(request: Request, page: Page = 1, page_size: PageSize = 20):
 def usage(request: Request, page: Page = 1, page_size: PageSize = 20):
     with request.app.state.engine.connect() as conn:
         result = paginate(
-            conn, select(api_usage).order_by(api_usage.c.created_at.desc(), api_usage.c.id), page, page_size
+            conn,
+            select(api_usage).order_by(api_usage.c.created_at.desc(), api_usage.c.id),
+            page,
+            page_size,
         )
         totals = conn.execute(
             select(
@@ -68,27 +137,43 @@ def usage(request: Request, page: Page = 1, page_size: PageSize = 20):
 
 @router.put("/portrait-switch")
 def portrait_switch(body: Switch, request: Request, actor: str = Depends(admin_id)):
-    audit.switch(request.app.state.engine, request.app.state.settings, actor, body.enabled)
+    audit.switch(
+        request.app.state.engine, request.app.state.settings, actor, body.enabled
+    )
     return body
 
 
 @router.get("/health")
 async def health(request: Request):
     settings = request.app.state.settings
+    tryon_enabled = False
     try:
         with request.app.state.engine.connect() as conn:
             conn.execute(text("SELECT 1"))
+            tryon_enabled = audit.tryon_enabled(conn)
         sqlite = "ok"
     except SQLAlchemyError:
         sqlite = "unavailable"
     return {
-        "backend": {"status": "ok", "scheduler_running": not request.app.state.dispatch.done()},
+        "backend": {
+            "status": "ok",
+            "scheduler_running": not request.app.state.dispatch.done(),
+        },
         "sqlite": {"status": sqlite},
         "gpu_worker": await gpu_health(request),
+        "id_photo": {
+            "ready": id_photo_ready(),
+            "mock": "id_photo" in settings.mock_types,
+        },
+        "tryon": {
+            "enabled": tryon_enabled,
+            "mock": "virtual_tryon" in settings.mock_types,
+        },
         "portrait": {
             "enabled": settings.portrait_enabled(),
             "configured": bool(settings.api_host and settings.api_key),
+            "budget_ready": settings.daily_budget > 0 and settings.job_budget > 0,
+            "mock": "portrait" in settings.mock_types,
             "model": settings.model,
         },
     }
-# JJ-A04-v1 024b69266163d2f1036cc47079c5c18a52426f21 4c4fa0c1c662c6c334edb00b7208de4655e3e5942a45081125db567b348abfc9

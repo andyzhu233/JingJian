@@ -9,7 +9,7 @@ from alembic.config import Config
 from argon2 import PasswordHasher
 from sqlalchemy import URL, create_engine, event, func, select
 
-from . import audit, retention
+from . import audit, management, retention
 from .config import ROOT
 from .models import files, templates, users
 
@@ -50,6 +50,7 @@ def initialize(engine, settings):
     with write(engine) as conn:
         retention.install(conn)
         audit.install(conn)
+        management.install(conn)
         if not settings.data.joinpath("portrait-switch.json").exists():
             settings.set_portrait_enabled(True)
         if not conn.scalar(select(users.c.id).where(users.c.is_admin.is_(True)).limit(1)):
@@ -102,4 +103,3 @@ def paginate(conn, query, page, page_size):
         "page": page,
         "page_size": page_size,
     }
-# JJ-A04-v1 2af0035b4c6ac51bee90f80b654e6d52437c6415 ab90b44a5312543206f2aa5c32dba2ed76b4c75c0103833c0d0e4f48725c0cc1

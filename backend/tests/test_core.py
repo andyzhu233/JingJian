@@ -937,6 +937,11 @@ def test_origin_preflight_and_admin_routes(config):
         "/admin/jobs/failed",
         "/admin/usage",
         "/admin/portrait-switch",
+        "/admin/tryon-switch",
+        "/admin/overview",
+        "/admin/users",
+        "/admin/cleanup/run",
+        "/admin/cleanup/runs",
         "/admin/audit",
         "/admin/cleanup",
         "/admin/health",
@@ -954,4 +959,3 @@ def test_origin_preflight_and_admin_routes(config):
         assert (
             "access-control-allow-origin" not in c.options(API + "/jobs", headers=headers).headers
         )
-# JJ-A04-v1 64f9971e76eadc0896699886866867f0506fe793 8ad04130df243e11697d859fdac1fca1f8f5000cbd583d24c8c9f38f583dc1b4

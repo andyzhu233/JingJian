@@ -269,13 +269,139 @@ class PrivacyAPI(unittest.TestCase):
         status = self.request("GET", "/admin/cleanup").json()
         self.assertEqual((status["pending"], status["failed"], status["cleaned"]), (0, 0, 1))
 
+    def test_console_permissions_and_confirmation(self):
+        endpoints = ("/admin/overview", "/admin/users", "/admin/cleanup/runs")
+        for route in endpoints:
+            self.request("GET", route, 401)
+        self.login("user", register=True)
+        for route in endpoints:
+            self.request("GET", route, 403)
+        calls = (
+            ("PUT", "/admin/tryon-switch", {"enabled": False}),
+            ("POST", "/admin/cleanup/run", {"confirm": "expired-only"}),
+        )
+        for method, route, data in calls:
+            self.request(method, route, 403, json=data)
+        self.login("admin")
+        for method, route, data in calls:
+            self.request(method, route, 403, json=data, headers={"X-CSRF-Token": "wrong"})
+            self.request(method, route, 403, json=data, headers={"Origin": "https://example.invalid"})
+        self.request("POST", "/admin/cleanup/run", 422, json={})
+        self.request("POST", "/admin/cleanup/run", 422, json={"confirm": "all"})
+        for route in endpoints:
+            self.assertIn("no-store", self.request("GET", route).headers["cache-control"])
+
+    def test_console_metrics_user_search_and_privacy(self):
+        self.login("admin")
+        empty = self.request("GET", "/admin/overview").json()
+        self.assertEqual((empty["users"], empty["storage_bytes"]), (0, 0))
+        self.assertIsNone(empty["production"]["success_rate"])
+        self.login("Ann_%", register=True)
+        pid = self.upload()
+        jid, wid = self.finish(pid)
+        self.request("POST", f"/works/{wid}/save-as-photo", 201)
+        self.login("another", register=True)
+        self.login("admin")
+        snapshot = self.request("GET", "/admin/overview").json()
+        self.assertEqual((snapshot["users"], snapshot["photos"], snapshot["works"]), (2, 2, 1))
+        self.assertEqual((snapshot["production"]["total"], snapshot["production"]["mock"]), (0, 1))
+        with self.engine.begin() as conn:
+            size = conn.exec_driver_sql("SELECT sum(size_bytes) FROM files WHERE user_id IS NOT NULL").scalar()
+            conn.exec_driver_sql("UPDATE jobs SET mock=0 WHERE id=?", (jid,))
+        self.assertEqual(snapshot["storage_bytes"], size)
+        real = self.request("GET", "/admin/overview").json()["production"]
+        self.assertEqual(real["success_rate"], 100)
+        self.assertEqual(len(real["days"]), 7)
+        self.assertEqual(sum(day["count"] for day in real["days"]), 1)
+        query = self.request("GET", "/admin/users", params={"q": "_%"})
+        self.assertEqual(query.json()["total"], 1)
+        user = query.json()["items"][0]
+        self.assertEqual((user["username"], user["photos"], user["works"]), ("Ann_%", 2, 1))
+        self.assertEqual(user["storage_bytes"], size)
+        for private in (pid, jid, wid, "password", "token", "sample.jpg", "uploads/", "file_id"):
+            self.assertNotIn(private, query.text)
+        self.assertEqual(len(self.request("GET", "/admin/users?page_size=1").json()["items"]), 1)
+
+    def test_console_cleanup_only_due_media_and_record_result(self):
+        self.login("owner", register=True)
+        fresh, due = self.upload(), self.upload()
+        self.expire(due)
+        self.login("admin")
+        with self.engine.begin() as conn:
+            conn.exec_driver_sql(
+                "UPDATE jj_deadlines SET expires_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','+2 hours') "
+                "WHERE item_id=?", (fresh,)
+            )
+        report = self.request("GET", "/admin/overview").json()
+        self.assertEqual(report["photos"], 1)
+        self.assertEqual(report["cleanup"]["expiring_24h"], 1)
+        self.assertEqual(report["cleanup"]["expired_waiting"], 1)
+        options = {"confirm": "expired-only"}
+        result = self.request("POST", "/admin/cleanup/run", json=options).json()
+        self.assertEqual((result["expired"], result["removed"], result["failed"]), (1, 1, 0))
+        latest = self.request("GET", "/admin/cleanup/runs").json()["items"][0]
+        self.assertEqual((latest["source"], latest["removed"], latest["outcome"]), ("manual", 1, "succeeded"))
+        self.assertTrue(latest["finished_at"])
+        self.assertEqual(self.request("GET", "/admin/audit?action=cleanup.run").json()["total"], 1)
+        again = self.request("POST", "/admin/cleanup/run", json=options).json()
+        self.assertEqual(again["removed"], 0)
+        self.login("owner")
+        self.request("GET", f"/photos/{fresh}/file")
+        self.request("GET", f"/photos/{due}/file", 404)
+
+    def test_console_tryon_switch_enforced_and_persisted(self):
+        self.login("admin")
+        pid = self.upload()
+        self.request("PUT", "/admin/tryon-switch", json={"enabled": False})
+        caps = self.request("GET", "/templates").json()["capabilities"]
+        self.assertFalse(caps["virtual_tryon"]["available"])
+        self.assertTrue(caps["id_photo"]["available"])
+        self.assertFalse(self.request("GET", "/admin/health").json()["tryon"]["enabled"])
+        log = self.request("GET", "/admin/audit?action=tryon.switch").json()["items"][0]
+        self.assertEqual((log["before_value"], log["after_value"]), (True, False))
+        self.service.close()
+        with TestClient(create_app(self.config, transport=httpx.MockTransport(reject_external))) as client:
+            self.client = client
+            self.login("admin")
+            self.assertFalse(self.request("GET", "/admin/health").json()["tryon"]["enabled"])
+            body = {"type": "virtual_tryon", "inputs": [
+                {"role": "person", "photo_id": pid}, {"role": "garment", "photo_id": pid}
+            ]}
+            response = self.request(
+                "POST", "/jobs", 503, json=body, headers={"Idempotency-Key": str(uuid4())}
+            )
+            self.assertEqual(response.json()["error"]["code"], "TRYON_DISABLED")
+            self.request("PUT", "/admin/tryon-switch", json={"enabled": True})
+            self.assertTrue(self.request("GET", "/templates").json()["capabilities"]["virtual_tryon"]["available"])
+
+    def test_console_busy_interrupted_and_no_path_in_run_history(self):
+        self.login("admin")
+        runner = self.app.state.cleanup_runner
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if self.request("GET", "/admin/overview").json()["cleanup"]["latest"]:
+                break
+            time.sleep(.02)
+        body = {"confirm": "expired-only"}
+        with runner.lock:
+            self.request("POST", "/admin/cleanup/run", 409, json=body)
+        with (
+            patch.object(retention, "sweep", side_effect=OSError("PRIVATE PATH")),
+            self.assertRaises(OSError),
+        ):
+            self.request("POST", "/admin/cleanup/run", 500, json=body)
+        result = self.request("GET", "/admin/cleanup/runs")
+        self.assertNotIn("PRIVATE", result.text)
+        self.assertEqual(result.json()["items"][0]["outcome"], "failed")
+        self.assertFalse(runner.lock.locked())
+        self.assertEqual(self.request("GET", "/admin/audit?action=cleanup.run&outcome=failed").json()["total"], 1)
+
     def test_admin_docs_match_registered_routes(self):
         stored = json.loads((BACKEND.parent / "docs/openapi.json").read_text(encoding="utf-8"))
         runtime = self.app.openapi()["paths"]
-        for endpoint in ("/admin/audit", "/admin/cleanup"):
-            path = API + endpoint
-            self.assertEqual(set(runtime[path]), {"get"})
-            self.assertEqual(stored["paths"][path], runtime[path])
+        admin_paths = {path: value for path, value in runtime.items() if path.startswith(API + "/admin/")}
+        self.assertEqual({p: v for p, v in stored["paths"].items() if p.startswith(API + "/admin/")}, admin_paths)
+        self.assertEqual(set(admin_paths[API + "/admin/cleanup/run"]), {"post"})
 
     def test_restart_catches_expiration_without_clearing_other_photos(self):
         self.login("owner", register=True)

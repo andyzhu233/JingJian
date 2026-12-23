@@ -10,21 +10,36 @@ from pydantic import AwareDatetime
 
 from .retention import _write, utc_string
 
-Action = Literal["admin.login", "template.availability", "portrait.switch"]
+Action = Literal["admin.login", "template.availability", "portrait.switch", "tryon.switch", "cleanup.run"]
 Outcome = Literal["succeeded", "failed", "pending", "unknown"]
 _SWITCH_LOCK = Lock()
 
 
 def install(conn):
     """Called at startup with the existing single-process database lock held."""
+    # SQLite cannot extend CHECK lists in place. The caller wraps the copy, validation
+    # and index rebuild in one BEGIN IMMEDIATE transaction, including on old A04 DBs.
+    old = conn.exec_driver_sql("SELECT sql FROM sqlite_master WHERE name='jj_audit'").scalar()
+    upgrade = old is not None and "'cleanup.run'" not in old
+    if upgrade:
+        conn.exec_driver_sql("ALTER TABLE jj_audit RENAME TO jj_audit_a04")
     conn.exec_driver_sql("""CREATE TABLE IF NOT EXISTS jj_audit(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         actor_id TEXT NOT NULL, target_id TEXT,
-        action TEXT NOT NULL CHECK(action IN ('admin.login','template.availability','portrait.switch')),
+        action TEXT NOT NULL CHECK(action IN (
+            'admin.login','template.availability','portrait.switch','tryon.switch','cleanup.run')),
         outcome TEXT NOT NULL CHECK(outcome IN ('succeeded','failed','pending','unknown')),
         created_at TEXT NOT NULL,
         before_value INTEGER CHECK(before_value IN (0,1)),
         after_value INTEGER CHECK(after_value IN (0,1)))""")
+    if upgrade:
+        conn.exec_driver_sql("INSERT INTO jj_audit SELECT * FROM jj_audit_a04")
+        if conn.exec_driver_sql("SELECT * FROM jj_audit_a04 EXCEPT SELECT * FROM jj_audit LIMIT 1").first():
+            raise RuntimeError("Cannot safely migrate admin events")
+        conn.exec_driver_sql("DROP TABLE jj_audit_a04")
+    conn.exec_driver_sql("""CREATE TABLE IF NOT EXISTS jj_tryon_switch(
+        id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL CHECK(enabled IN (0,1)))""")
+    conn.exec_driver_sql("INSERT OR IGNORE INTO jj_tryon_switch(id,enabled) VALUES (1,1)")
     for key in ("actor_id", "target_id", "action"):
         conn.exec_driver_sql(
             f"CREATE INDEX IF NOT EXISTS jj_audit_{key} ON jj_audit({key},created_at DESC,id DESC)"
@@ -52,6 +67,27 @@ def _record(conn, actor, action, *, target=None, before=None, after=None, status
 
 def admin_login(conn, actor, *, now=None):
     _record(conn, actor, "admin.login", now=now)
+
+
+def tryon_enabled(conn):
+    return bool(conn.exec_driver_sql("SELECT enabled FROM jj_tryon_switch WHERE id=1").scalar_one())
+
+
+def switch_tryon(conn, actor, enabled):
+    old = tryon_enabled(conn)
+    conn.exec_driver_sql("UPDATE jj_tryon_switch SET enabled=? WHERE id=1", (enabled,))
+    _record(conn, actor, "tryon.switch", before=old, after=enabled)
+
+
+def cleanup_started(conn, actor):
+    return _record(conn, actor, "cleanup.run", status="pending")
+
+
+def cleanup_finished(conn, event_id, success):
+    conn.exec_driver_sql(
+        "UPDATE jj_audit SET outcome=? WHERE id=?",
+        ("succeeded" if success else "failed", event_id),
+    )
 
 
 def availability(conn, actor, template_id, available, *, now=None):
@@ -159,24 +195,23 @@ def history(
     return {"items": items, "total": count, "page": page, "page_size": page_size}
 
 
+def cleanup_counts(conn, now):
+    row = conn.exec_driver_sql(
+        """SELECT count(*) FILTER (WHERE cleaned_at IS NULL) AS pending,
+                  count(*) FILTER (WHERE cleaned_at IS NULL AND error_code IS NOT NULL) AS failed,
+                  count(*) FILTER (WHERE cleaned_at IS NULL AND queued_at<=?) AS overdue_24h,
+                  count(*) FILTER (WHERE cleaned_at IS NOT NULL) AS cleaned,
+                  (SELECT count(*) FROM jj_deadlines WHERE expires_at<=?) AS expired_waiting
+           FROM jj_reclaim""",
+        (utc_string(now - timedelta(hours=24)), utc_string(now)),
+    ).mappings().one()
+    return dict(row)
+
+
 def cleanup_status(request: Request, response: Response):
     response.headers["Cache-Control"] = "private, no-store"
-    now = datetime.now(UTC)
     with request.app.state.engine.connect() as conn:
-        row = (
-            conn.exec_driver_sql(
-                """SELECT count(*) FILTER (WHERE cleaned_at IS NULL) AS pending,
-                      count(*) FILTER (WHERE cleaned_at IS NULL AND error_code IS NOT NULL) AS failed,
-                      count(*) FILTER (WHERE cleaned_at IS NULL AND queued_at<=?) AS overdue_24h,
-                      count(*) FILTER (WHERE cleaned_at IS NOT NULL) AS cleaned,
-                      (SELECT count(*) FROM jj_deadlines WHERE expires_at<=?) AS expired_waiting
-               FROM jj_reclaim""",
-                (utc_string(now - timedelta(hours=24)), utc_string(now)),
-            )
-            .mappings()
-            .one()
-        )
-    return dict(row)
+        return cleanup_counts(conn, datetime.now(UTC))
 
 
 def bind(router, admin_dependency):

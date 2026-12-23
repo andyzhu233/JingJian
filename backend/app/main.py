@@ -14,6 +14,7 @@ from .api import admin, auth, jobs, photos, templates, works
 from .config import ROOT, Settings
 from .db import initialize, open_engine
 from .jobs import Scheduler
+from .management import CleanupRunner
 from .retention import maintenance
 
 
@@ -51,7 +52,10 @@ def create_app(settings=None, *, transport=None):
                     dispatch = asyncio.create_task(scheduler.loop())
                     app.state.dispatch = dispatch
                     stop_cleanup = asyncio.Event()
-                    cleanup = asyncio.create_task(maintenance(engine, config.data, stop_cleanup))
+                    runner = app.state.cleanup_runner = CleanupRunner(engine, config.data)
+                    cleanup = app.state.cleanup_task = asyncio.create_task(
+                        maintenance(engine, config.data, stop_cleanup, runner=runner)
+                    )
                     try:
                         yield
                     finally:

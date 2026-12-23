@@ -79,18 +79,18 @@ $py = '.\backend\.venv\Scripts\python.exe'
 | `scripts/check_id_local.py` | 带独立服务和临时库的真实 CPU 性能验收 |
 | `models/manifest.json`、`scripts/download_models.py`、两个 CPU 自检入口 | 校验旧版调色表读取逻辑，允许离线升级，支持中文路径 |
 
-新增 `jj_deadlines`、`jj_reclaim` 和 `jj_audit` 表及索引。新建触发器 `jj_add_photos`、`jj_remove_photos`、`jj_add_works`、`jj_remove_works`。沿用单实例 SQLite 与 `BEGIN IMMEDIATE` 写事务。当前采用启动阶段的增量建表，不修改小组原迁移文件。若回退已启动过的版本，请先停服并同时恢复同一时间点的数据库和文件备份。单独回退源码会停用到期访问控制，且无法恢复已清理的文件。
+新增 `jj_deadlines`、`jj_reclaim` 和 `jj_audit` 表及索引。管理后台另有 jj_cleanup_runs 和 jj_tryon_switch 两张表，记录各次清理与试穿接单状态。启动时在事务中升级旧版审计表并核对原记录。新建触发器 `jj_add_photos`、`jj_remove_photos`、`jj_add_works`、`jj_remove_works`。沿用单实例 SQLite 与 `BEGIN IMMEDIATE` 写事务。当前采用启动阶段的增量建表，不修改小组原迁移文件。若回退已启动过的版本，请先停服并同时恢复同一时间点的数据库和文件备份。单独回退源码会停用到期访问控制，且无法恢复已清理的文件。
 
 ## 二、管理员接口
 
-使用原管理员账号登录，沿用已有会话、Origin 和写请求 CSRF 校验。两个新接口均为 GET，响应带 `Cache-Control: private, no-store`。普通账号无权查询。登录后可在同一浏览器访问后端对应路径，例如默认后端的 [审计记录](http://127.0.0.1:8000/api/v1/admin/audit) 和 [清理统计](http://127.0.0.1:8000/api/v1/admin/cleanup)。若站点使用其他端口或代理，请沿用原项目的主机名和 API 前缀。
+使用原管理员账号登录，沿用已有会话、Origin 和写请求 CSRF 校验。本节的两个统计接口均为 GET，响应带 `Cache-Control: private, no-store`。普通账号无权查询。登录后可在同一浏览器访问后端对应路径，例如默认后端的 [审计记录](http://127.0.0.1:8000/api/v1/admin/audit) 和 [清理统计](http://127.0.0.1:8000/api/v1/admin/cleanup)。若站点使用其他端口或代理，请沿用原项目的主机名和 API 前缀。
 
 ### GET /api/v1/admin/audit
 
 | 参数 | 含义 |
 | --- | --- |
 | `actor_id`、`target_id` | 管理员 UUID、目标模板 UUID，均可省略 |
-| `action` | `admin.login`、`template.availability`、`portrait.switch` |
+| `action` | `admin.login`、`template.availability`、`portrait.switch`、`tryon.switch`、`cleanup.run` |
 | `outcome` | `succeeded`、`failed`、`pending`、`unknown` |
 | `start`、`end` | 需包含时区，左闭右开。使用 `Z` 或将时区里的加号写成 `%2B` |
 | `page`、`page_size` | 页码从 1 开始，默认每页 20 条，单页上限 100 条 |
