@@ -99,15 +99,16 @@ async function resumeTracking(){
 }
 $('#guide').onclick=()=>show('使用指南',`<h4>选择照片</h4><p>注册或登录后上传有权使用的照片。建议使用光线均匀、头顶留白、双肩完整的正面单人照。</p><h4>开始创作</h4><p>证件照可换底色和尺寸。试穿可选上装或上传服装图片。写真可选择风格或描述画面。标注模拟的功能只返回原图预览。</p><h4>查看成片</h4><p>在「我的作品」下载成片、查看制作记录，或另存至照片库继续使用。</p>`)
 window.onunhandledrejection=e=>note(e.reason.message||'操作失败，请稍后重试')
-async function api(path,data,key){
+async function api(path,data,key,method=data?'POST':'GET'){
  const headers={}
- if(data)headers['X-CSRF-Token']=session.csrf_token
+ if(method!=='GET')headers['X-CSRF-Token']=session.csrf_token
  if(key)headers['Idempotency-Key']=key
  if(data && !(data instanceof FormData)){
    headers['Content-Type']='application/json'
    data=JSON.stringify(data)
  }
- const r=await fetch('/api/v1/'+path,{method:data?'POST':'GET',body:data,headers,credentials:'same-origin'})
+ const r=await fetch('/api/v1/'+path,{method,body:data,headers,credentials:'same-origin'})
+ if(r.status===204)return
  const res=await r.json()
  if(!r.ok){
    if(['INVALID_CSRF','UNAUTHENTICATED'].includes(res.error?.code)){dialog.close();await restore()}
@@ -115,16 +116,38 @@ async function api(path,data,key){
  }
  return res
 }
+// All tabs on this origin share the login cookie. Never keep the old photo grid
+// on screen while waiting for the replacement session.
+const sessionEvents=typeof BroadcastChannel==='function'?new BroadcastChannel('jingjian.session'):null
+let sessionRevision=0
+sessionEvents?.addEventListener('message',()=>{
+ restore().catch(()=>note('登录状态已改变，请刷新后重试'))
+})
 async function restore(next){
+ const current=++sessionRevision
+ rev++
  resetTracking()
- session=next||await api('auth/session')
- person=pending=null
+ session={}
+ pending=null
+ selectPhoto(null)
+ dialog.close()
+ body.replaceChildren()
+ $('#items').replaceChildren()
+ $('#settings').replaceChildren()
+ $('#toast').hidden=true
+ $('#account').classList.remove('signed-in')
+ $('#account').textContent='登录 / 注册'
  templates=[]
  caps={}
+ const restored=next||await api('auth/session')
+ if(current!==sessionRevision)return
+ session=restored
+ if(next)sessionEvents?.postMessage('changed')
  $('#account').classList.toggle('signed-in',!!session.user)
  $('#account').innerHTML=session.user?avatar(session.user)+`<span>${esc(session.user.username)}</span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>`:'登录 / 注册'
  if(session.user){
    const data=await api('templates?page_size=100')
+   if(current!==sessionRevision)return
    templates=data.items
    caps=data.capabilities
    resumeTracking().catch(()=>note('暂时无法读取制作记录'))
@@ -146,7 +169,7 @@ function login(register=false){
      const data=await api(register?'auth/register':'auth/login',fields)
      dialog.close()
      await restore(data)
-   }finally{b.disabled=false}
+   }catch(err){note(err.message)}finally{b.disabled=false}
  }
 }
 function avatar(user){
@@ -219,10 +242,10 @@ function render(){
  route=location.hash.slice(1).split('/')[0]
  const studio=Object.hasOwn(modes,route),library=['works','photos','jobs'].includes(route)
  if(!studio&&!library&&route!=='styles')route='home'
- $('#home').hidden=route!=='home'
+ $('#homePage').hidden=route!=='home'
  $('#studio').hidden=!studio
  $('#library').hidden=!library
- $('#styles').hidden=studio||library
+ $('#stylesPage').hidden=studio||library
  $('#all').hidden=route==='styles'
  document.querySelectorAll('nav a,.tabs a').forEach(a=>{
    const active=a.closest('nav')?(studio?'id_photo':library?'works':route):route
@@ -244,11 +267,16 @@ window.onhashchange=()=>{dialog.close();render();window.scrollTo(0,0)}
 function setup(){
  const cap=caps[route]
  $('#toolTitle').textContent=modes[route]
- const warning=!session.user?'登录后可上传和制作照片':!cap?.available?'功能暂未启用，请检查服务配置。':cap.mock?'模拟模式 · 只返回原图预览，不运行生成模型，不产生云端费用。':''
+ const unavailable={
+  id_photo:'本机证件照模型尚未就绪，请检查 Hivision 文件。',
+  virtual_tryon:'本机 GPU 试穿服务尚未就绪，当前可以浏览上装模板。',
+  portrait:'云端写真尚未启用，当前可以浏览风格。生成写真需配置阿里云百炼并开启服务。'
+ }
+ const warning=!session.user?'登录后可上传和制作照片':!cap?.available?unavailable[route]:cap.mock?'模拟模式 · 只返回原图预览，不运行生成模型，不产生云端费用。':''
  $('#notice').hidden=!warning
  $('#notice').textContent=warning
  $('#submit').disabled=!!session.user&&!cap?.available
- $('#submit span').textContent=cap?.mock?'运行模拟预览':'开始制作'
+ $('#submit span').textContent=$('#submit').disabled?'暂不可用':cap?.mock?'运行模拟预览':'开始制作'
  if(route==='id_photo')idOptions()
  else templateOptions(cap)
  selectPhoto(person)
@@ -325,6 +353,8 @@ async function choose(file){
  try{
   const photo=await upload(file)
   if(session.user?.id===id)selectPhoto(photo)
+ }catch(err){
+  if(session.user?.id===id)note(err.message)
  }finally{$('#replace').disabled=$('#choose').disabled=false}
 }
 $('#choose').onclick=$('#replace').onclick=()=>session.user?$('#file').click():login()
@@ -366,11 +396,31 @@ form.onsubmit=async e=>{
   if(busy(job))track(job.id)
   if(seq===rev)progress(job)
   else if(job.status==='succeeded'){notices.push(job);displayNotice()}
+ }catch(err){
+  if(owner!==session.user||seq!==rev)return
+  if(err.status===404){
+   pending=null
+   if(person?.id===request.inputs[0].photo_id)selectPhoto(null)
+   note(request.template_id?'照片或模板已不可用，请重新选择。':'照片已到期或已删除，请重新选择。')
+  }else note(err.message)
  }finally{if(seq===rev)$('#submit').disabled=false}
 }
+function expiry(p){
+ if(!p.expires_at)return ''
+ const d=new Date(p.expires_at)
+ if(!Number.isFinite(d.getTime()))return ''
+ const pad=n=>String(n).padStart(2,'0')
+ const due=(d.getMonth()+1)+'月'+d.getDate()+'日 '+pad(d.getHours())+':'+pad(d.getMinutes())
+ return `<time class="expiry" datetime="${d.toISOString()}">${due} 到期</time>`
+}
+function mediaName(type,p){
+ if(type==='works')return names[p.kind]||'作品'
+ // Saved copies use the original work kind as their library name.
+ return Object.hasOwn(names,p.name)?names[p.name]:p.name||'照片'
+}
 function thumbnail(type,p){
- const name=type==='photos'?p.name:names[p.kind]||'作品'
- return `<div><button class="thumb" data-item="${p.id}"><img loading="lazy" src="${url(type,p.id)}" alt="${esc(name)}"></button><span class="caption">${esc(name)}</span>${p.width?`<small>${p.width} × ${p.height} px</small>`:''}</div>`
+ const name=mediaName(type,p)
+ return `<div><button class="thumb" data-item="${p.id}"><img loading="lazy" src="${url(type,p.id)}" alt="${esc(name)}"></button><span class="caption">${esc(name)}</span>${p.width?`<small>${p.width} × ${p.height} px</small>`:''}${expiry(p)}</div>`
 }
 function progress(job){
  const waiting=busy(job)
@@ -382,17 +432,20 @@ function progress(job){
  ${job.status==='unknown'?'<p>请先核对云端受理情况，避免重复付费。</p>':''}
  ${job.warnings.filter(s=>!s.includes('Mock')).map(s=>`<p>${esc(s)}</p>`).join('')}
  <div class="picker">${job.works.map(w=>thumbnail('works',w)).join('')}</div>
- ${job.works.length?'<p>点击图片查看大图或下载。</p>':''}
+ ${job.works.length?'<p>点击图片查看大图或下载。</p>':job.status==='succeeded'?'<p>本次作品已到期或已删除。</p>':''}
  <a href="#works" class="outline wide">查看作品库</a>`,true)
  body.querySelector('a').onclick=()=>dialog.close()
  body.querySelectorAll('[data-item]').forEach((b,i)=>b.onclick=()=>detail('works',job.works[i],()=>progress(job)))
 }
 function detail(type,p,back){
- const work=type==='works',name=work?names[p.kind]||'作品':p.name,src=url(type,p.id)
+ const work=type==='works',name=mediaName(type,p),src=url(type,p.id)
  show(name,`<img class="preview" src="${src}" alt="照片预览"><div class="row">
  ${back?`<button id="back">${back===openProfile?'返回个人中心':'返回结果'}</button>`:''}
  <a class="primary" href="${src}" download="${esc(name)}">下载</a>
- <button class="outline" id="again">${work?'另存到照片库':'用于创作'}</button></div>`,true)
+ <button class="outline" id="again">${work?'另存到照片库':'用于创作'}</button></div>
+ <div class="media-info">${expiry(p)||'<small>未设置到期时间</small>'}
+ <button class="danger" id="remove">删除${work?'作品':'照片'}</button></div>`,true)
+ $('#remove').onclick=()=>confirmRemoval(type,p,back)
  if(back)$('#back').onclick=back
  $('#again').onclick=async e=>{
   if(!work){
@@ -405,6 +458,32 @@ function detail(type,p,back){
   b.disabled=true
   try{await api('works/'+p.id+'/save-as-photo',{});b.textContent='已存入照片库'}
   catch(err){b.disabled=false;throw err}
+ }
+}
+function confirmRemoval(type,p,back){
+ const label=type==='works'?'作品':'照片'
+ const keep=type==='works'?'已另存到照片库的副本会保留。':'已生成的作品会保留。'
+ const owner=session.user
+ show('删除这张'+label+'？',`<p>删除后无法恢复。${keep}</p>
+   <div class="row"><button class="outline" id="cancelRemove">取消</button>
+   <button class="primary" id="confirmRemove">确认删除</button></div>`)
+ const cancel=$('#cancelRemove'),confirm=$('#confirmRemove')
+ cancel.onclick=()=>{detail(type,p,back);$('#remove').focus()}
+ cancel.focus()
+ confirm.onclick=async()=>{
+   confirm.disabled=cancel.disabled=true
+   try{
+     await api(type+'/'+encodeURIComponent(p.id),undefined,undefined,'DELETE')
+   }catch(err){
+     if(err.status!==404){
+       confirm.disabled=cancel.disabled=false
+       throw err
+     }
+   }
+   if(owner!==session.user)return
+   if(type==='photos'&&person?.id===p.id){selectPhoto(null);pending=null}
+   if(confirm.isConnected&&dialog.open){dialog.close();note(label+'已移除')}
+   if(route===type)await list(type,libraryPage)
  }
 }
 let libraryPage=1,libraryRequest=0
@@ -423,6 +502,7 @@ async function list(type,page=1,pick=false){
   return
  }
  const pages=Math.ceil(data.total/12)
+ if(page>pages)return list(type,pages,pick)
  target.innerHTML=`<div class="${type==='jobs'?'':'gallery'}">${data.items.map(p=>type==='jobs'?
  `<button class="record" data-item="${p.id}">${modes[p.type]}${p.mock?' · 模拟':''}<small>${new Date(p.created_at).toLocaleString()}</small>${states[p.status]}</button>`:thumbnail(type,p)).join('')}</div>
  ${pages>1?`<div class="row pagination"><button id="prev" ${page===1?'disabled':''}>上一页</button>${page} / ${pages}<button id="next" ${page===pages?'disabled':''}>下一页</button></div>`:''}`

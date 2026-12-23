@@ -94,7 +94,7 @@ def detail(conn, jid, uid):
     outputs = [
         dict(w)
         for w in conn.execute(
-            select(works.c.id, works.c.kind, works.c.position)
+            select(works.c.id, works.c.kind, works.c.position, retention.expires_at(works))
             .where(works.c.job_id == jid, works.c.user_id == uid, retention.visible(works))
             .order_by(works.c.position)
         ).mappings()
@@ -300,4 +300,3 @@ def remove(jid: str, request: Request, uid: str = Depends(user_id)):
         conn.execute(jobs.update().where(jobs.c.id == jid).values(**changes))
         tickets = release_files(conn, refs)
     retention.drain(request.app.state.engine, request.app.state.settings.data, tickets)
-# JJ-A04-v1 1244fe961299aabae527e0696f5da3c9d7aa079d 6c5028b5c31ab52b49c4cbc44a9513e77efd920f71dd7d3dcddaa32af18d1426

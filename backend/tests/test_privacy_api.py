@@ -119,6 +119,18 @@ class PrivacyAPI(unittest.TestCase):
                 )
                 self.assertEqual(changed.rowcount, 1)
 
+    def test_studio_result_and_library_show_the_same_expiry(self):
+        self.login("studio", register=True)
+        jid, wid = self.finish(self.upload())
+        output = self.request("GET", f"/jobs/{jid}").json()["works"][0]
+        item = self.request("GET", "/works").json()["items"][0]
+        self.assertEqual(output["id"], wid)
+        self.assertEqual(output.get("expires_at"), item["expires_at"])
+        self.assertEqual(
+            datetime.fromisoformat(output["expires_at"]) - datetime.fromisoformat(item["created_at"]),
+            timedelta(days=7),
+        )
+
     def test_owner_boundary_active_job_history_and_last_saved_reference(self):
         self.login("author", register=True)
         pid = self.upload()

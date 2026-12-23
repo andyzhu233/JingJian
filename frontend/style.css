@@ -45,6 +45,8 @@ em{font:italic 1.18rem Georgia;color:#78928d;letter-spacing:.02em}
 .heading a{margin-top:18px;font-size:.9rem;color:var(--teal)}
 .heading a:hover{text-decoration:underline}
 .tools,.gallery,.editor,.options,.fields,.picker{display:grid;gap:20px;grid-template-columns:repeat(3,minmax(0,1fr))}
+/* Width follows the grid, even when min-height overrides the image ratio. */
+.hero,.tools a{width:100%;min-width:0}
 .tools a{isolation:isolate;position:relative;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;overflow:hidden;padding:6.7%;min-height:155px;aspect-ratio:2.34;background:var(--base);border-radius:18px;--base:#e6f2fa;--accent:#316797}
 .tools a:nth-child(2){--base:#f7eee4;--accent:#895e39}
 .tools a:nth-child(3){--base:#ffe7df;--accent:#ac503d}
@@ -120,6 +122,20 @@ dialog .row,.pagination{justify-content:center;flex-wrap:wrap;margin-top:20px}
 .record{width:100%;text-align:left;border-bottom:1px solid var(--line);padding:18px 0;flex-wrap:wrap}
 .record small{margin-right:auto}
 .danger{color:#ac422b}
+.retention-note{font-size:.84rem;line-height:1.6}
+.expiry{display:block;margin-top:3px;color:var(--muted);font-size:.8rem;font-variant-numeric:tabular-nums}
+.media-info{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:20px;padding-top:12px;border-top:1px solid var(--line)}
+.media-info .expiry,.media-info small{font-size:.9rem;margin:0}
+#remove{font-size:.9rem;min-height:40px;padding:0 4px}
+#remove:hover{color:#8a2918;text-decoration:underline}
+#confirmRemove{background:#ac422b}
+#confirmRemove:hover{background:#8a2918}
+dialog .row{gap:12px}
+@media(max-width:500px){
+ .picker>div,.gallery>div{min-width:0}
+ .media-info .expiry,.media-info small{font-size:.82rem}
+ dialog .row{gap:10px}
+}
 @media(max-width:1080px){
 .wrap{width:93%}.tools,.gallery{gap:14px}.tools i{height:auto;width:49%;top:50%;transform:translateY(-50%)}
 .tools a:hover i{transform:translateY(-50%) scale(1.04)}.tools a{padding:5%;min-height:136px}.tools span{font-size:.82rem}.actions{gap:16px}
