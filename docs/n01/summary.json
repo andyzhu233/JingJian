@@ -1,0 +1,119 @@
+{
+  "created_at": "2026-12-23T11:50:38+00:00",
+  "system": "Windows 10",
+  "python": "3.11.9",
+  "sqlite": "3.45.1",
+  "logical_cpu": 32,
+  "clients": 50,
+  "concurrent_submissions": 10,
+  "distinct_ids": 10,
+  "dispatch_span_ms": 19.945,
+  "engine": "Hivision / ONNX Runtime CPU",
+  "mock": false,
+  "warmup": {
+    "client": 1,
+    "submit_ms": 28.642,
+    "queue_ms": 86,
+    "run_ms": 5858,
+    "finish_ms": 6013.745,
+    "valid": true,
+    "status": "succeeded"
+  },
+  "elapsed_s": 8.217,
+  "http_requests": 386,
+  "http_errors": 0,
+  "requests_per_second": 46.98,
+  "verified_images": 10,
+  "by_route": {
+    "auth/session": {
+      "count": 58,
+      "p50_ms": 637.425,
+      "p95_ms": 887.791,
+      "max_ms": 1104.998
+    },
+    "download": {
+      "count": 10,
+      "p50_ms": 73.419,
+      "p95_ms": 857.067,
+      "max_ms": 857.067
+    },
+    "jobs": {
+      "count": 58,
+      "p50_ms": 694.573,
+      "p95_ms": 881.122,
+      "max_ms": 1093.804
+    },
+    "photos": {
+      "count": 58,
+      "p50_ms": 713.023,
+      "p95_ms": 841.391,
+      "max_ms": 1097.568
+    },
+    "poll": {
+      "count": 76,
+      "p50_ms": 318.186,
+      "p95_ms": 673.14,
+      "max_ms": 683.465
+    },
+    "submit": {
+      "count": 10,
+      "p50_ms": 501.993,
+      "p95_ms": 540.07,
+      "max_ms": 540.07
+    },
+    "templates": {
+      "count": 58,
+      "p50_ms": 649.021,
+      "p95_ms": 844.249,
+      "max_ms": 1093.276
+    },
+    "works": {
+      "count": 58,
+      "p50_ms": 694.256,
+      "p95_ms": 950.14,
+      "max_ms": 1102.5
+    }
+  },
+  "non_inference": {
+    "count": 290,
+    "p50_ms": 671.836,
+    "p95_ms": 859.767,
+    "max_ms": 1104.998
+  },
+  "all_http": {
+    "count": 386,
+    "p50_ms": 638.772,
+    "p95_ms": 835.377,
+    "max_ms": 1104.998
+  },
+  "job_ms": {
+    "queue_ms": {
+      "count": 10,
+      "p50_ms": 3215,
+      "p95_ms": 6991,
+      "max_ms": 6991
+    },
+    "run_ms": {
+      "count": 10,
+      "p50_ms": 608,
+      "p95_ms": 789,
+      "max_ms": 789
+    },
+    "finish_ms": {
+      "count": 10,
+      "p50_ms": 5494.126,
+      "p95_ms": 8166.112,
+      "max_ms": 8166.112
+    }
+  },
+  "checks": {
+    "all_requests_ok": true,
+    "non_inference_p95_within_2s": true,
+    "ids_within_3s": true,
+    "ten_verified": true,
+    "processing_within_10s": true,
+    "end_to_end_within_10s": true,
+    "unique_ids": true
+  },
+  "pass": true
+}

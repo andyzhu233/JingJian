@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Header, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import func, select
 
-from .. import audit, qwen_provider, retention
+from .. import accounts, audit, catalog, qwen_provider, retention
 from ..config import CONSENT_VERSION, id_photo_ready
 from ..db import paginate, write
 from ..models import api_usage, job_inputs, jobs, photos, templates, utc, uuid, works
@@ -63,6 +63,7 @@ class JobRequest(Params):
     )
     params: dict = Field(default_factory=dict)
     template_id: str | None = None
+    template_version: int | None = Field(default=None, ge=1)
     consent_version: str | None = None
 
 
@@ -73,6 +74,7 @@ PUBLIC = [
     jobs.c.step,
     jobs.c.params,
     jobs.c.template_id,
+    catalog.job_version(jobs),
     jobs.c.mock,
     jobs.c.error,
     jobs.c.output_count,
@@ -84,7 +86,9 @@ PUBLIC = [
 def detail(conn, jid, uid):
     row = (
         conn.execute(
-            select(*PUBLIC).where(jobs.c.id == jid, jobs.c.user_id == uid, jobs.c.deleted_at.is_(None))
+            select(*PUBLIC).where(
+                jobs.c.id == jid, jobs.c.user_id == uid, jobs.c.deleted_at.is_(None)
+            )
         )
         .mappings()
         .one_or_none()
@@ -105,7 +109,11 @@ def detail(conn, jid, uid):
     warnings = []
     if row["mock"]:
         warnings.append("开发 Mock，仅用于接口联调")
-    if row["type"] == "portrait" and row["status"] == "succeeded" and row["output_count"] < requested:
+    if (
+        row["type"] == "portrait"
+        and row["status"] == "succeeded"
+        and row["output_count"] < requested
+    ):
         warnings.append("可用写真数量少于请求数量")
     return dict(row, works=outputs, requested_count=requested, warnings=warnings)
 
@@ -114,7 +122,9 @@ def reserve(conn, settings, uid, jid, inputs, n):
     cost = qwen_provider.estimate_portrait_microyuan(inputs, n)
     daily = conn.scalar(
         select(
-            func.coalesce(func.sum(api_usage.c.reserved_microyuan + api_usage.c.settled_microyuan), 0)
+            func.coalesce(
+                func.sum(api_usage.c.reserved_microyuan + api_usage.c.settled_microyuan), 0
+            )
         ).where(api_usage.c.created_at >= utc()[:10])
     )
     if cost > settings.job_budget or daily + cost > settings.daily_budget:
@@ -140,10 +150,17 @@ def submit(
     uid: str = Depends(user_id),
 ):
     settings = request.app.state.settings
+    if body.template_version is not None and not body.template_id:
+        raise problem(422, "INVALID_TEMPLATE_VERSION", "指定模板版本时必须选择模板")
+    identity = body.model_dump()
+    if body.template_version is None:
+        identity.pop("template_version")
     digest = hashlib.sha256(
-        json.dumps(body.model_dump(), sort_keys=True, separators=(",", ":")).encode()
+        json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
     with write(request.app.state.engine) as conn:
+        if not conn.scalar(select(accounts.enabled(uid))):
+            raise problem(403, "ACCOUNT_DISABLED", "该账号已被禁用，请联系管理员")
         old = (
             conn.execute(
                 select(jobs.c.id, jobs.c.digest, jobs.c.deleted_at).where(
@@ -166,12 +183,14 @@ def submit(
         params = body.params.copy()
         asset_file_id = None
         if body.template_id:
-            expected = {"id_photo": "id_photo", "virtual_tryon": "garment", "portrait": "portrait_style"}[
-                kind
-            ]
+            expected = {
+                "id_photo": "id_photo",
+                "virtual_tryon": "garment",
+                "portrait": "portrait_style",
+            }[kind]
             template = (
                 conn.execute(
-                    select(templates).where(
+                    select(templates, catalog.latest()).where(
                         templates.c.id == body.template_id,
                         templates.c.available.is_(True),
                         templates.c.type == expected,
@@ -182,10 +201,12 @@ def submit(
             )
             if template is None:
                 raise not_found()
+            catalog.assert_version(template, body.template_version)
             if kind == "portrait" and "prompt" in params and template["params"].get("prompt"):
                 params["prompt"] = template["params"]["prompt"] + "\n" + params["prompt"]
             params = {**template["params"], **params}
-            asset_file_id = template["asset_file_id"]
+            if kind != "id_photo":
+                asset_file_id = template["asset_file_id"]
         roles = sorted(item.role for item in body.inputs)
         valid = {
             "id_photo": roles == ["person"] and not asset_file_id,
@@ -198,15 +219,21 @@ def submit(
         }
         if not valid[kind]:
             raise problem(422, "INVALID_INPUTS", "输入图片角色或数量不符合任务要求", "inputs")
-        inputs = [(item.role, owned(conn, photos, uid, item.photo_id)["file_id"]) for item in body.inputs]
+        inputs = [
+            (item.role, owned(conn, photos, uid, item.photo_id)["file_id"]) for item in body.inputs
+        ]
         if asset_file_id:
             inputs.append(("garment" if kind == "virtual_tryon" else "style", asset_file_id))
-        schema = {"id_photo": IDParams, "virtual_tryon": TryOnParams, "portrait": PortraitParams}[kind]
+        schema = {"id_photo": IDParams, "virtual_tryon": TryOnParams, "portrait": PortraitParams}[
+            kind
+        ]
         try:
             params = schema.model_validate(params).model_dump()
         except ValidationError as exc:
             issue = exc.errors()[0]
-            raise problem(422, "INVALID_PARAMS", issue["msg"], "params." + str(issue["loc"][0])) from exc
+            raise problem(
+                422, "INVALID_PARAMS", issue["msg"], "params." + str(issue["loc"][0])
+            ) from exc
 
         if kind == "id_photo" and params["width"] * params["height"] > 40_000_000:
             raise problem(422, "INVALID_PARAMS", "输出像素超过上限", "params.width")
@@ -245,6 +272,8 @@ def submit(
                 mock=mock,
             )
         )
+        if body.template_id:
+            catalog.pin_job(conn, jid, body.template_id, template["version"])
         if kind == "portrait" and not mock:
             reserve(conn, settings, uid, jid, len(inputs), params["n"])
         conn.execute(
@@ -258,7 +287,9 @@ def submit(
 
 
 @router.get("")
-def listing(request: Request, page: Page = 1, page_size: PageSize = 20, uid: str = Depends(user_id)):
+def listing(
+    request: Request, page: Page = 1, page_size: PageSize = 20, uid: str = Depends(user_id)
+):
     with request.app.state.engine.connect() as conn:
         return paginate(
             conn,

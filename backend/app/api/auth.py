@@ -7,7 +7,7 @@ from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from .. import audit
+from .. import accounts, audit
 from ..config import COOKIE
 from ..db import passwords, write
 from ..models import sessions, users, utc, uuid
@@ -27,7 +27,11 @@ def browser_session(request: Request):
     with request.app.state.engine.connect() as conn:
         current = (
             conn.execute(
-                select(sessions).where(sessions.c.token_hash == token_hash, sessions.c.expires_at > utc())
+                select(sessions).where(
+                    sessions.c.token_hash == token_hash,
+                    sessions.c.expires_at > utc(),
+                    accounts.enabled(sessions.c.user_id),
+                )
             )
             .mappings()
             .one_or_none()
@@ -60,7 +64,9 @@ def public_user(conn, uid):
     if uid is None:
         return None
     return dict(
-        conn.execute(select(users.c.id, users.c.username, users.c.is_admin).where(users.c.id == uid))
+        conn.execute(
+            select(users.c.id, users.c.username, users.c.is_admin).where(users.c.id == uid)
+        )
         .mappings()
         .one()
     )
@@ -114,29 +120,47 @@ def register(body: Credentials, request: Request, response: Response):
             raise problem(409, "USERNAME_TAKEN", "用户名已存在")
         uid = uuid()
         conn.execute(users.insert().values(id=uid, username=body.username, password_hash=hashed))
+        accounts.clear_limit(conn, body.username)
         return rotate(conn, request, response, uid)
 
 
 @router.post("/login")
 def login(body: Credentials, request: Request, response: Response):
     with request.app.state.engine.connect() as conn:
+        accounts.check_limit(conn, body.username)
         account = (
-            conn.execute(select(users).where(users.c.username == body.username)).mappings().one_or_none()
+            conn.execute(select(users).where(users.c.username == body.username))
+            .mappings()
+            .one_or_none()
         )
-    if account is None:
-        raise problem(401, "INVALID_CREDENTIALS", "用户名或密码有误")
     try:
-        passwords.verify(account["password_hash"], body.password)
+        password_hash = (
+            account["password_hash"] if account else request.app.state.dummy_password_hash
+        )
+        valid = passwords.verify(password_hash, body.password) and account is not None
     except VerifyMismatchError:
-        raise problem(401, "INVALID_CREDENTIALS", "用户名或密码有误") from None
+        valid = False
+    # Do not hold the writer lock while Argon2 runs. Re-check locks and restrictions
+    # before rotating the cookie so a concurrent disable takes precedence.
     with write(request.app.state.engine) as conn:
-        if account["is_admin"]:
-            audit.admin_login(conn, account["id"])
-        return rotate(conn, request, response, account["id"])
+        accounts.check_limit(conn, body.username)
+        if valid:
+            if not conn.scalar(
+                select(users.c.id).where(users.c.id == account["id"], accounts.enabled(users.c.id))
+            ):
+                raise problem(403, "ACCOUNT_DISABLED", "该账号已被禁用，请联系管理员")
+            accounts.clear_limit(conn, body.username)
+            if account["is_admin"]:
+                audit.admin_login(conn, account["id"])
+            return rotate(conn, request, response, account["id"])
+        delay = accounts.failed_login(conn, body.username)
+    # Raising before commit would roll back the failure counter.
+    if delay:
+        raise accounts.limited(delay)
+    raise problem(401, "INVALID_CREDENTIALS", "用户名或密码有误")
 
 
 @router.post("/logout")
 def logout(request: Request, response: Response):
     with write(request.app.state.engine) as conn:
         return rotate(conn, request, response, None)
-# JJ-A04-v1 ee0b4a38ca2543f6a49661f8ab95f0d8174974e6 335a65f57fbd2d3e22314446f7396248cf4267ad8724df703df51c17af53d510

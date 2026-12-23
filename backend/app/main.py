@@ -1,5 +1,6 @@
 import asyncio
 import os
+import secrets
 from contextlib import asynccontextmanager, contextmanager, suppress
 
 import httpx
@@ -12,7 +13,7 @@ from starlette.exceptions import HTTPException
 
 from .api import admin, auth, jobs, photos, templates, works
 from .config import ROOT, Settings
-from .db import initialize, open_engine
+from .db import initialize, open_engine, passwords
 from .jobs import Scheduler
 from .management import CleanupRunner
 from .retention import maintenance
@@ -43,6 +44,7 @@ def create_app(settings=None, *, transport=None):
             engine = open_engine(config.data)
             try:
                 initialize(engine, config)
+                app.state.dummy_password_hash = passwords.hash(secrets.token_urlsafe(24))
                 async with httpx.AsyncClient(transport=transport, timeout=30) as client:
                     app.state.settings = config
                     app.state.engine = engine
@@ -85,7 +87,8 @@ def create_app(settings=None, *, transport=None):
             if isinstance(exc.detail, dict)
             else {"code": f"HTTP_{exc.status_code}", "message": str(exc.detail)}
         )
-        return JSONResponse({"error": error}, status_code=exc.status_code, headers=exc.headers)
+        headers = {"Cache-Control": "private, no-store", **(exc.headers or {})}
+        return JSONResponse({"error": error}, status_code=exc.status_code, headers=headers)
 
     @app.exception_handler(RequestValidationError)
     async def invalid(request: Request, exc: RequestValidationError):

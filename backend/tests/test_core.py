@@ -933,6 +933,13 @@ def test_origin_preflight_and_admin_routes(config):
     app = create_app(config)
     routes = {path.removeprefix(API) for path in app.openapi()["paths"] if "/admin/" in path}
     assert routes == {
+        "/admin/performance",
+        "/admin/users/{uid}/status",
+        "/admin/templates",
+        "/admin/templates/{tid}",
+        "/admin/templates/{tid}/versions",
+        "/admin/templates/{tid}/versions/{version}/file",
+        "/admin/templates/{tid}/versions/{version}/restore",
         "/admin/templates/{template_id}/availability",
         "/admin/jobs/failed",
         "/admin/usage",

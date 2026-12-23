@@ -1,16 +1,18 @@
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, StrictBool
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from .. import audit, management
-from ..config import id_photo_ready
+from .. import accounts, audit, catalog, management
+from ..config import ROOT, id_photo_ready
 from ..db import paginate, write
 from ..models import api_usage, jobs
 from . import Page, PageSize, not_found, problem
 from .auth import admin_id
+from .template_admin import router as template_admin_router
 from .templates import gpu_health
 
 
@@ -18,14 +20,14 @@ def private_response(response: Response):
     response.headers["Cache-Control"] = "private, no-store"
 
 
-router = APIRouter(
-    prefix="/admin", dependencies=[Depends(admin_id), Depends(private_response)]
-)
+router = APIRouter(prefix="/admin", dependencies=[Depends(admin_id), Depends(private_response)])
 audit.bind(router, admin_id)
+router.include_router(template_admin_router)
 
 
 class Availability(BaseModel):
-    available: bool
+    available: StrictBool
+    expected_version: int | None = Field(default=None, ge=1)
 
 
 class Switch(BaseModel):
@@ -37,14 +39,35 @@ class CleanupRequest(BaseModel):
     confirm: Literal["expired-only"]
 
 
+class AccountStatus(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: StrictBool
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
+
+
 @router.get("/overview")
 def overview(request: Request):
     """汇总有效照片、文件占用、最近七天的真实制作量与清理状态。"""
     with request.app.state.engine.connect() as conn:
         conn.exec_driver_sql("BEGIN")
-        return management.overview(
-            conn, auto_running=not request.app.state.cleanup_task.done()
-        )
+        return management.overview(conn, auto_running=not request.app.state.cleanup_task.done())
+
+
+@router.get("/performance", response_class=FileResponse)
+def performance():
+    """打开随版本发布的脱敏并发测试报告。查看不会在用户库运行压力测试。"""
+    document = ROOT / "docs" / "n01" / "report.html"
+    if not document.is_file():
+        raise not_found()
+    return FileResponse(
+        document,
+        media_type="text/html",
+        headers={
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+        },
+    )
 
 
 @router.get("/users")
@@ -54,10 +77,17 @@ def list_users(
     page: Page = 1,
     page_size: PageSize = 20,
 ):
-    """只提供普通用户的用户名、注册时间和数量统计。"""
+    """只提供普通用户的账号标识、用户名、状态、注册时间和数量统计。"""
     with request.app.state.engine.connect() as conn:
         conn.exec_driver_sql("BEGIN")
         return management.directory(conn, q, page, page_size)
+
+
+@router.put("/users/{uid}/status")
+def change_status(uid: str, body: AccountStatus, request: Request, actor: str = Depends(admin_id)):
+    """禁用或解禁普通账号。状态改变、会话撤销和审计在同一事务中完成。"""
+    with write(request.app.state.engine) as conn:
+        return accounts.set_status(conn, actor, uid, body.enabled, body.reason)
 
 
 @router.get("/cleanup/runs")
@@ -93,7 +123,11 @@ def availability(
     actor: str = Depends(admin_id),
 ):
     with write(request.app.state.engine) as conn:
-        if not audit.availability(conn, actor, template_id, body.available):
+        item = catalog.read(conn, template_id)
+        catalog.assert_version(item, body.expected_version)
+        if not audit.availability(
+            conn, actor, template_id, body.available, name=item["name"], revision=item["version"]
+        ):
             raise not_found()
     return {"id": template_id, "available": body.available}
 
@@ -137,9 +171,7 @@ def usage(request: Request, page: Page = 1, page_size: PageSize = 20):
 
 @router.put("/portrait-switch")
 def portrait_switch(body: Switch, request: Request, actor: str = Depends(admin_id)):
-    audit.switch(
-        request.app.state.engine, request.app.state.settings, actor, body.enabled
-    )
+    audit.switch(request.app.state.engine, request.app.state.settings, actor, body.enabled)
     return body
 
 

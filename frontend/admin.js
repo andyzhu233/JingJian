@@ -1,7 +1,8 @@
 import {actions,actionText,badge,blank,cleanupCard,icon,number,outcome,outcomes,
         serviceBadge,services,size,sources,summary,time} from './admin-view.js'
 
-const tabs={overview:'数据概览',users:'用户列表',cleanup:'照片清理',settings:'服务设置',audit:'操作日志'}
+import {createTemplateManager} from './template-manager.js'
+const tabs={overview:'数据概览',users:'用户列表',templates:'模板管理',cleanup:'照片清理',settings:'服务设置',audit:'操作日志'}
 const tabURL=key=>'#admin'+(key==='overview'?'':'/'+key)
 
 function table(headers,rows,emptyText){
@@ -61,6 +62,11 @@ function settingsPage(health){
 export function createAdmin({root,api,dialog,show,note,esc,login,changed}){
  let tab,owner,revision=0,page=1,search='',action='',result='',timer,writing=false
  const local=sel=>root.querySelector(sel)
+ const catalog=createTemplateManager({root,api,dialog,show,note,esc,confirm,pages,time,
+  isActive:()=>tab==='templates'&&!!owner,
+  reset:()=>{page=1;return refresh()},
+  saved:async()=>{page=1;await changed();await refresh()}
+ })
  function clear(){
   ++revision
   clearTimeout(timer)
@@ -78,11 +84,14 @@ export function createAdmin({root,api,dialog,show,note,esc,login,changed}){
    return
   }
   owner=user
+  catalog.resetFilters()
   tab=Object.hasOwn(tabs,section)?section:'overview'
   page=1
   search=action=result=''
   root.innerHTML=`<div class="mgr-head"><h2>管理后台 <em>Studio Admin</em></h2>
-     <div><small id="mgrTime"></small><button id="mgrRefresh" title="刷新当前页面">${icon('refresh')}刷新</button></div></div>
+     <div><small id="mgrTime"></small>
+      <a id="mgrPerformance" href="/api/v1/admin/performance" rel="noopener" target="_blank" title="新窗口打开本机并发实测报告">压测报告${icon('arrow')}</a>
+      <button id="mgrRefresh" title="刷新当前页面">${icon('refresh')}刷新</button></div></div>
    <div class="mgr-tabs" role="navigation" aria-label="后台导航">${Object.entries(tabs).map(([key,title])=>
     `<a href="${tabURL(key)}" ${key===tab?'aria-current="page"':''}>${title}</a>`).join('')}</div>
    <div id="mgrContent" aria-busy="true"><div class="mgr-empty" role="status">正在读取数据…</div></div>`
@@ -93,9 +102,10 @@ export function createAdmin({root,api,dialog,show,note,esc,login,changed}){
   return `<section class="mgr-box"><div class="mgr-title"><h3>用户列表</h3>
    <form id="mgrFind"><input type="search" aria-label="查找用户" placeholder="按用户名查找" maxlength="80" value="${esc(search)}">
    <button class="primary">查找</button>${search?'<button type="button" class="outline" id="mgrReset">全部</button>':''}</form></div>
-   <p class="mgr-help">仅列出普通账号及其使用统计。图片占用按文件去重，照片和作品分别计数。</p>
-   ${table(['用户名','注册时间','累计制作','有效照片','有效作品','图片占用'],
-     data.items.map(u=>[`<strong>${esc(u.username)}</strong>`,time(u.created_at,'full'),number(u.jobs),number(u.photos),number(u.works),size(u.storage_bytes)]),
+   <p class="mgr-help">禁用后会撤销该用户的全部登录会话。照片和作品仍按原期限保留，解禁后需要重新登录。</p>
+   ${table(['用户名','状态','注册时间','累计制作','有效照片','有效作品','图片占用','账号操作'],
+     data.items.map((u,i)=>[`<strong>${esc(u.username)}</strong>`,badge(u.enabled?'正常':'已禁用',u.enabled?'good':'danger'),time(u.created_at,'full'),number(u.jobs),number(u.photos),number(u.works),size(u.storage_bytes),
+       `<button class="mgr-member ${u.enabled?'block':''}" data-access="${i}">${u.enabled?'禁用':'解禁'}</button>`]),
      search?'未找到匹配的用户':'还没有普通用户注册')}${pages(data)}</section>`
  }
  function auditPage(data){
@@ -105,11 +115,13 @@ export function createAdmin({root,api,dialog,show,note,esc,login,changed}){
     <select id="mgrAction" aria-label="操作类型"><option value="">全部操作</option>${options(actions,action)}</select>
     <select id="mgrResult" aria-label="操作结果"><option value="">全部结果</option>${options(filters,result)}</select>
    </div></div>
-   <p class="mgr-help">按发生时间倒序显示。系统自动清理记录可在「照片清理」中查看。</p>
-   ${table(['操作时间','操作人','操作内容','变更','结果'],data.items.map(e=>{
-     const state=v=>e.action==='template.availability'?(v?'上架':'下架'):(v?'允许':'暂停')
-     const difference=e.before_value==null?'—':state(e.before_value)+' → '+state(e.after_value)
-     return [time(e.created_at,'full'),e.actor_id===owner.id?esc(owner.username):'管理员 '+esc(e.actor_id.slice(0,6)),actionText(e),difference,outcome(e.outcome)]
+   <p class="mgr-help">按发生时间倒序显示。自动清理结果见「照片清理」。</p>
+   ${table(['操作时间','操作人','操作内容','对象','变更与原因','结果'],data.items.map(e=>{
+     const state=v=>e.action==='account.status'?(v?'正常':'禁用'):e.action==='template.availability'?(v?'上架':'下架'):(v?'允许':'暂停')
+     const difference=e.before_value==null?'':state(e.before_value)+' → '+state(e.after_value)
+     const target=e.target_name?esc(e.target_name):e.target_id?'#'+esc(e.target_id.slice(0,8)):'—'
+     const details=(difference||e.revision?'':'—')+difference+(e.revision?' v'+number(e.revision):'')+(e.reason?'<small class="mgr-reason">'+esc(e.reason)+'</small>':'')
+     return [time(e.created_at,'full'),e.actor_id===owner.id?esc(owner.username):'管理员 '+esc(e.actor_id.slice(0,6)),actionText(e),target,'<span>'+details+'</span>',outcome(e.outcome)]
    }),'没有符合条件的操作')}${pages(data)}</section>`
  }
 
@@ -129,9 +141,9 @@ export function createAdmin({root,api,dialog,show,note,esc,login,changed}){
     overview:['overview','health','audit?page_size=3'],users:['users?'+params],
     cleanup:['overview','cleanup/runs?'+params],settings:['health'],audit:['audit?'+params]
    }
-   const payload=await Promise.all(queries[tab].map(read))
+   const payload=tab==='templates'?[await catalog.load(page)]:await Promise.all(queries[tab].map(read))
    if(id!==revision)return
-   const views={overview:summary,users:usersPage,cleanup:cleanupPage,settings:settingsPage,audit:auditPage}
+   const views={overview:summary,users:usersPage,templates:catalog.view,cleanup:cleanupPage,settings:settingsPage,audit:auditPage}
    box.innerHTML=views[tab](...payload)
    local('#mgrTime').textContent='更新于 '+time(payload[0].as_of||new Date(),'clock')
    bind(payload)
@@ -147,20 +159,25 @@ export function createAdmin({root,api,dialog,show,note,esc,login,changed}){
    }
   }
  }
- function confirm(title,description,label,write,notifyServices=false){
+ function confirm(title,description,label,write,notifyServices=false,reasonRequired=false){
   if(writing)return
   const actor=owner
-  show(title,`<p>${esc(description)}</p><div class="row"><button id="mgrCancel" class="outline">取消</button>
-   <button id="mgrConfirm" class="primary">${label}</button></div>`)
+  show(title,`<p>${esc(description)}</p>
+   ${reasonRequired?'<label>操作原因<textarea id="mgrReason" maxlength="160" required rows="2" placeholder="请简要说明原因，勿填写密码或敏感信息"></textarea></label>':''}
+   <div class="row"><button id="mgrCancel" class="outline">取消</button>
+   <button id="mgrConfirm" class="primary ${label==='确认禁用'?'mgr-warn':''}">${esc(label)}</button></div>`)
   const cancel=dialog.querySelector('#mgrCancel'),button=dialog.querySelector('#mgrConfirm')
   cancel.onclick=()=>dialog.close()
-  cancel.focus()
+  const reason=dialog.querySelector('#mgrReason')
+  if(reason)reason.focus()
+  else cancel.focus()
   button.onclick=async()=>{
    if(writing||actor!==owner)return
+   if(reason&&!reason.value.trim()){note('请填写操作原因');reason.focus();return}
    writing=cancel.disabled=button.disabled=true
    button.textContent='正在处理…'
    try{
-    const feedback=await write()
+    const feedback=await write(reason?.value.trim())
     if(owner!==actor)return
     if(dialog.open&&button.isConnected)dialog.close()
     note(feedback)
@@ -177,7 +194,17 @@ export function createAdmin({root,api,dialog,show,note,esc,login,changed}){
  }
  function bind(payload){
   root.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>{page=Number(b.dataset.page);refresh()})
+  if(tab==='templates')catalog.bind(payload[0])
   if(tab==='users'){
+   root.querySelectorAll('[data-access]').forEach(b=>b.onclick=()=>{
+    const member=payload[0].items[+b.dataset.access]
+    const verb=member.enabled?'禁用':'解禁'
+    confirm(verb+'账号？','账号「'+member.username+'」'+(member.enabled?'的所有登录会话将立即失效。此操作不会删除照片。':'将可以重新登录。旧会话不会恢复。'),
+      '确认'+verb,async reason=>{
+        const response=await api('admin/users/'+encodeURIComponent(member.id)+'/status',{enabled:!member.enabled,reason},undefined,'PUT')
+        return response.changed?'已'+verb+'账号'+(member.enabled?'，撤销 '+response.revoked_sessions+' 个会话':''):'账号状态已更新'
+      },false,true)
+   })
    local('#mgrFind').onsubmit=e=>{e.preventDefault();search=local('#mgrFind input').value.trim();page=1;refresh()}
    if(local('#mgrReset'))local('#mgrReset').onclick=()=>{search='';page=1;refresh()}
   }

@@ -1,0 +1,11 @@
+﻿client,submit_ms,queue_ms,run_ms,finish_ms,valid,status
+1,502.969,2385,711,4624.048,True,succeeded
+2,519.05,6263,585,7486.137,True,succeeded
+3,510.749,4042,738,5494.126,True,succeeded
+4,491.904,1033,561,2767.622,True,succeeded
+5,497.841,3215,777,5521.702,True,succeeded
+6,505.444,4815,591,6054.625,True,succeeded
+7,489.34,1589,744,3632.394,True,succeeded
+8,481.772,224,789,1750.267,True,succeeded
+9,501.993,5559,608,6747.377,True,succeeded
+10,540.07,6991,561,8166.112,True,succeeded

@@ -113,7 +113,9 @@ async function api(path,data,key,method=data?'POST':'GET'){
  const res=await r.json()
  if(!r.ok){
    if(['INVALID_CSRF','UNAUTHENTICATED'].includes(res.error?.code)){dialog.close();await restore()}
-   throw Object.assign(Error(res.error?.message||'连接失败'),{status:r.status})
+   throw Object.assign(Error(res.error?.message||'连接失败'),{
+    status:r.status,code:res.error?.code,retryAfter:res.error?.retry_after
+   })
  }
  return res
 }
@@ -128,14 +130,24 @@ const admin=createAdmin({
   await refreshServices()
  }
 })
+async function catalogData(){
+ const data=await api('templates?page_size=100')
+ for(let i=2;i<=Math.ceil(data.total/100);i++){
+  const more=await api('templates?page_size=100&page='+i)
+  data.items.push(...more.items)
+ }
+ return data
+}
 async function refreshServices(){
  const owner=session.user
  if(!owner)return
- const data=await api('templates?page_size=100')
+ const data=await catalogData()
  if(owner!==session.user)return
+ const changed=JSON.stringify(templates)!==JSON.stringify(data.items)
  templates=data.items
  caps=data.capabilities
- if(Object.hasOwn(modes,route))showService(caps[route])
+ if(changed&&route!=='admin')render()
+ else if(Object.hasOwn(modes,route))showService(caps[route])
 }
 sessionEvents?.addEventListener('message',event=>{
  if(event.data==='services'){
@@ -169,7 +181,7 @@ async function restore(next){
  $('#account').classList.toggle('signed-in',!!session.user)
  $('#account').innerHTML=session.user?avatar(session.user)+`<span>${esc(session.user.username)}</span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>`:'登录 / 注册'
  if(session.user){
-   const data=await api('templates?page_size=100')
+   const data=await catalogData()
    if(current!==sessionRevision)return
    templates=data.items
    caps=data.capabilities
@@ -177,22 +189,66 @@ async function restore(next){
  }
  render()
 }
+// Cookies are invalidated server-side at suspension. Clear cached previews in idle tabs too.
+let checkingSession=false
+async function checkSession(){
+ if(!session.user||checkingSession||document.hidden)return
+ const current=sessionRevision,owner=session.user
+ checkingSession=true
+ try{
+  const data=await api('auth/session')
+  if(current!==sessionRevision)return
+  if(data.user?.id!==owner.id||data.csrf_token!==session.csrf_token){
+   await restore(data)
+   if(!data.user)note('登录已失效，请重新登录')
+  }
+ }catch{ /* A temporary connection error is not a logout. */ }
+ finally{checkingSession=false}
+}
+setInterval(checkSession,5000)
+document.addEventListener('visibilitychange',checkSession)
+window.addEventListener('focus',checkSession)
+const blockedUntil=new Map()
+let loginClock
+dialog.addEventListener('close',()=>clearInterval(loginClock))
 function login(register=false){
+ clearInterval(loginClock)
  show(register?'注册镜间账号':'登录镜间',`<form id="auth"><label>用户名<input required name="username" maxlength="80" autocomplete="username"></label>
  <label>密码<input required type="password" name="password" minlength="${register?8:1}" maxlength="256" autocomplete="${register?'new':'current-password'}" placeholder="${register?'至少 8 个字符':'请输入密码'}"></label>
  <button class="primary wide">${register?'创建账号':'登录'}</button></form><button id="switch" class="wide link">${register?'已有账号，去登录':'没有账号？立即注册'}</button>`)
  $('#switch').onclick=()=>login(!register)
  $('#auth input').focus()
- $('#auth').onsubmit=async e=>{
+ const credentials=$('#auth'),username=credentials.elements.username,submit=credentials.querySelector('button')
+ let sending=false,counting=false
+ function updateDelay(){
+  const until=blockedUntil.get(username.value.trim())||0
+  const seconds=register?0:Math.max(0,Math.ceil((until-Date.now())/1000))
+  submit.disabled=sending||seconds>0
+  if(seconds>0){
+   counting=true
+   submit.textContent=Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0')+' 后可登录'
+   $('#error').textContent='连续登录失败次数过多，暂时限制此账号登录。'+(seconds>=60?'约 '+Math.ceil(seconds/60)+' 分钟后可重试。':'请在倒计时结束后重试。')
+  }else if(counting){
+   counting=false;submit.textContent='登录';$('#error').textContent=''
+  }
+ }
+ username.oninput=()=>{$('#error').textContent='';updateDelay()}
+ loginClock=setInterval(()=>{if(credentials.isConnected)updateDelay();else clearInterval(loginClock)},1000)
+ credentials.onsubmit=async e=>{
    e.preventDefault()
-   const b=e.submitter,fields=Object.fromEntries(new FormData(e.target))
-   b.disabled=true
+   if(sending||submit.disabled)return
+   const fields=Object.fromEntries(new FormData(e.target))
+   sending=submit.disabled=true
    try{
      fields.username=fields.username.trim()
      const data=await api(register?'auth/register':'auth/login',fields)
+     blockedUntil.delete(fields.username)
      dialog.close()
      await restore(data)
-   }catch(err){note(err.message)}finally{b.disabled=false}
+   }catch(err){
+    if(err.code==='LOGIN_LIMITED')blockedUntil.set(fields.username,Date.now()+1000*err.retryAfter)
+    if(credentials.isConnected)note(err.message)
+   }finally{sending=false;if(credentials.isConnected)updateDelay()}
  }
 }
 function avatar(user){
@@ -278,8 +334,20 @@ function render(){
    const active=a.closest('nav')?(studio?'id_photo':library?'works':route):route
    a.classList.toggle('active',a.hash==='#'+active)
  })
- const cards=styles.map((name,i)=>`<a class="poster" href="#portrait/${i}"><i style="--x:${i%2*100}%;--y:${i>1?100:0}%"></i><strong>${name}</strong></a>`)
- if(route==='styles')cards.push('<a class="poster soft" href="#portrait/soft"><strong>柔光棚拍</strong></a>','<a class="poster custom" href="#portrait/custom"><svg><use href="#magic"/></svg>自定义写真</a>')
+ const examples=styles.map((name,i)=>`<a class="poster" href="#portrait/${i}"><i style="--x:${i%2*100}%;--y:${i>1?100:0}%"></i><strong>${name}</strong></a>`)
+ const soft='<a class="poster soft" href="#portrait/soft"><strong>柔光棚拍</strong></a>'
+ let cards=route==='styles'?[...examples,soft]:examples
+ if(session.user){
+  cards=templates.filter(t=>t.type==='portrait_style').map(t=>{
+   const index=styles.findIndex(name=>t.name.startsWith(name))
+   if(t.version===1&&index!==-1&&t.id==='4ca523c2-1c89-45c0-bbd3-7bcc1a33101'+index)return examples[index]
+   if(t.version===1&&t.id==='4ca523c2-1c89-45c0-bbd3-7bcc1a331004')return soft
+   const image=t.preview_url?`<img loading="lazy" alt="" src="${esc(t.preview_url)}">`:'<svg><use href="#magic"/></svg>'
+   return `<a class="poster managed-style" href="#portrait/${esc(t.id)}">${image}<strong>${esc(t.name)}</strong></a>`
+  })
+  if(route==='home')cards=cards.slice(0,4)
+ }
+ if(route==='styles'||!cards.length)cards.push('<a class="poster custom" href="#portrait/custom"><svg><use href="#magic"/></svg>自定义写真</a>')
  $('#posters').innerHTML=cards.join('')
  if(studio)setup()
  if(library){
@@ -328,6 +396,27 @@ function idOptions(){
  document.querySelectorAll('[data-color]').forEach(b=>b.onclick=()=>{$('#bg').value=b.dataset.color;mark()})
  $('#bg').oninput=mark
  mark()
+ const presets=templates.filter(t=>t.type==='id_photo')
+ if(!presets.length)return
+ $('#settings').insertAdjacentHTML('afterbegin',`<label>证件照模板<select id="idTemplate"><option value="">手动设置规格</option>
+ ${presets.map(t=>`<option value="${esc(t.id)}">${esc(t.name)} · v${t.version}</option>`).join('')}</select></label><div class="ref" id="presetSample"></div>`)
+ const preset=$('#idTemplate')
+ const clearPreset=()=>{preset.value='';$('#presetSample').replaceChildren()}
+ $('.options').addEventListener('change',clearPreset)
+ preset.onchange=()=>{
+  const t=presets.find(t=>t.id===preset.value)
+  if(!t){clearPreset();$('#width').readOnly=$('#height').readOnly=false;form.elements.preset.value='2';return}
+  const p=t.params
+  form.elements.preset.value='2'
+  $('#width').readOnly=$('#height').readOnly=false
+  $('#width').value=p.width||295;$('#height').value=p.height||413
+  $('#dpi').value=p.dpi||300;$('#kb').value=p.max_file_kb||''
+  $('#bg').value=p.background||'#438edb'
+  $('#alpha').checked=p.export_transparent??true
+  $('#print').checked=p.generate_print_layout??false
+  $('#presetSample').innerHTML=t.preview_url?`<img src="${esc(t.preview_url)}" alt="证件照示例"><small>规格示例</small>`:''
+  mark()
+ }
 }
 function templateOptions(cap){
  const portrait=route==='portrait',chosen=location.hash.split('/')[1]
@@ -340,7 +429,7 @@ function templateOptions(cap){
  const select=$('#template')
  if(portrait&&chosen){
   const prefix=chosen==='soft'?'柔光棚拍':styles[chosen]
-  select.value=options.find(t=>prefix&&t.name.startsWith(prefix))?.id||''
+  select.value=options.find(t=>t.id===chosen)?.id||options.find(t=>prefix&&t.name.startsWith(prefix))?.id||''
  }
  function update(){
   const t=options.find(x=>x.id===select.value)
@@ -357,9 +446,13 @@ function templateOptions(cap){
    $('#garment').required=!t
   }
  }
- select.onchange=update
+ const apply=()=>{
+  if(portrait)$('#count').value=cap?.mock?1:(options.find(t=>t.id===select.value)?.params?.n||1)
+  update()
+ }
+ select.onchange=apply
  if(portrait)$('#count').oninput=update
- update()
+ apply()
 }
 
 function selectPhoto(p){
@@ -403,6 +496,7 @@ form.onsubmit=async e=>{
  $('#submit').disabled=true
  try{
   if(route==='id_photo'){
+   request.template_id=$('#idTemplate')?.value||null
    request.params={width:+$('#width').value,height:+$('#height').value,dpi:+$('#dpi').value,background:$('#bg').value,max_file_kb:+$('#kb').value||null,export_transparent:$('#alpha').checked,generate_print_layout:$('#print').checked}
   }else{
    request.template_id=$('#template').value||null
@@ -418,6 +512,7 @@ form.onsubmit=async e=>{
     request.inputs.push({role:'garment',photo_id:garment.id})
    }
   }
+  if(request.template_id)request.template_version=templates.find(t=>t.id===request.template_id)?.version
   const signature=JSON.stringify(request)
   if(pending?.signature!==signature)pending={signature,key:crypto.randomUUID()}
   const job=await api('jobs',request,pending.key)
@@ -428,10 +523,14 @@ form.onsubmit=async e=>{
   else if(job.status==='succeeded'){notices.push(job);displayNotice()}
  }catch(err){
   if(owner!==session.user||seq!==rev)return
-  if(err.status===404){
+  if(err.code==='TEMPLATE_CHANGED'||(err.status===404&&request.template_id)){
+   pending=null
+   await refreshServices()
+   note('照片或模板已变更，请重新选择后再提交。')
+  }else if(err.status===404){
    pending=null
    if(person?.id===request.inputs[0].photo_id)selectPhoto(null)
-   note(request.template_id?'照片或模板已不可用，请重新选择。':'照片已到期或已删除，请重新选择。')
+   note('照片已到期或已删除，请重新选择。')
   }else note(err.message)
  }finally{if(seq===rev)$('#submit').disabled=!!session.user&&!caps[route]?.available}
 }
@@ -456,6 +555,7 @@ function progress(job){
  const waiting=busy(job)
  if(waiting)track(job.id)
  show(`${modes[job.type]} · ${states[job.status]}`,`
+ ${job.template_version?`<small>本次制作使用的模板版本为 v${job.template_version}</small>`:''}
  ${job.mock?'<p class="hint">模拟任务，仅返回原图预览。</p>':''}
  ${waiting?`<p>可以关闭此弹窗，制作完成后会在站内提醒你。</p><div class="job-progress" role="progressbar" aria-labelledby="title" data-job="${esc(job.id)}"></div>`:''}
  ${job.error?`<p>${esc(job.error.message||job.error)}</p>`:''}

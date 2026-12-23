@@ -1,0 +1,70 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>镜间 N01 并发实测报告</title><style>
+    *{box-sizing:border-box}body{background:#f3f7f5;color:#183b37;font:15px/1.6 'Microsoft YaHei',sans-serif;margin:0}
+    main{max-width:1100px;margin:auto;padding:30px 24px}
+    header{background:#114e49;padding:24px 30px;color:#fff;border-radius:20px}
+    header>div{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}
+    h1{font:700 30px 'SimSun',serif;margin:8px 0}h2{font-size:19px;margin:0 0 10px}p{margin:8px 0;color:#536b67}
+    header p{color:#d8ebe3}.cards,section{padding:20px 24px;border:1px solid #d8e5df;background:white;border-radius:16px;margin:16px 0}
+    .cards{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}.cards strong{display:block;font:600 25px 'Segoe UI',sans-serif;margin:5px 0}
+    em{padding:3px 10px;font-style:normal;font-size:13px;border-radius:18px;white-space:nowrap}.pass{color:#096252;background:#d8f5e5}.fail{color:#97391b;background:#fff1d9}
+    .scroller{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap;font-variant-numeric:tabular-nums;text-align:right}
+    td,th{padding:7px 9px;border-bottom:1px solid #e0ebe6;font-size:14px}th:first-child{text-align:left}
+    .graph td:nth-child(2),.graph th:nth-child(2){width:40%;min-width:165px;text-align:left}
+    .track{background:#edf3f0;height:14px;display:flex;overflow:hidden;border-radius:5px}
+    .track i,.queue{background:#97cabd}.track b,.exec{background:#06675e}.queue,.exec{width:12px;height:12px;display:inline-block;border-radius:3px}
+    small{font-size:13px}span{color:#536b67}footer{color:#5c726f}
+    @media(max-width:800px){main{padding:12px}.cards{grid-template-columns:1fr 1fr}section,.cards,header{padding:15px}h1{font-size:24px}.cards strong{font-size:21px}}
+    @media print{body{background:white}main{padding:0}section{break-inside:avoid}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+    </style><main>
+    <header><div><small>镜间　N01 性能验收</small><small>测试时间（UTC） 2026-12-23 11:50:38</small></div>
+    <div><h1>50 人在线，10 人同时制证</h1><em class="pass">达标</em></div>
+    <p>本轮各项指标达标。返回 10 个不同的任务号，验证 10 张成片。共计 386 次 HTTP 请求，异常 0 次，吞吐量 46.98 次/秒。</p></header>
+    <div class="cards"><div><small>非推理查询 P95</small><strong>0.860 秒</strong><span>≤ 2 秒</span> <em class="pass">达标</em></div><div><small>任务号返回最慢</small><strong>0.540 秒</strong><span>≤ 3 秒</span> <em class="pass">达标</em></div><div><small>制证执行最慢</small><strong>0.789 秒</strong><span>≤ 10 秒</span> <em class="pass">达标</em></div><div><small>提交至完成最慢</small><strong>8.166 秒</strong><span>≤ 10 秒</span> <em class="pass">达标</em></div></div>
+    <section><h2>每项任务花了多长时间</h2><p><i class="queue"></i> 等待调度　<i class="exec"></i> 执行制证　按客户端观察到的完成时长排序。</p>
+    <div class="scroller"><table class="graph"><thead><tr><th>序号</th><th>服务端用时</th><th>返回编号</th><th>排队</th><th>执行</th><th>提交至完成</th></tr></thead><tbody><tr><th scope="row">08</th>
+        <td><div class="track" aria-hidden="true"><i style="width:2.966%"></i>
+        <b style="width:10.448%"></b></div></td>
+        <td>0.482 秒</td><td>0.224 秒</td><td>0.789 秒</td>
+        <td>1.750 秒</td></tr><tr><th scope="row">04</th>
+        <td><div class="track" aria-hidden="true"><i style="width:13.678%"></i>
+        <b style="width:7.428%"></b></div></td>
+        <td>0.492 秒</td><td>1.033 秒</td><td>0.561 秒</td>
+        <td>2.768 秒</td></tr><tr><th scope="row">07</th>
+        <td><div class="track" aria-hidden="true"><i style="width:21.041%"></i>
+        <b style="width:9.852%"></b></div></td>
+        <td>0.489 秒</td><td>1.589 秒</td><td>0.744 秒</td>
+        <td>3.632 秒</td></tr><tr><th scope="row">01</th>
+        <td><div class="track" aria-hidden="true"><i style="width:31.581%"></i>
+        <b style="width:9.415%"></b></div></td>
+        <td>0.503 秒</td><td>2.385 秒</td><td>0.711 秒</td>
+        <td>4.624 秒</td></tr><tr><th scope="row">03</th>
+        <td><div class="track" aria-hidden="true"><i style="width:53.522%"></i>
+        <b style="width:9.772%"></b></div></td>
+        <td>0.511 秒</td><td>4.042 秒</td><td>0.738 秒</td>
+        <td>5.494 秒</td></tr><tr><th scope="row">05</th>
+        <td><div class="track" aria-hidden="true"><i style="width:42.572%"></i>
+        <b style="width:10.289%"></b></div></td>
+        <td>0.498 秒</td><td>3.215 秒</td><td>0.777 秒</td>
+        <td>5.522 秒</td></tr><tr><th scope="row">06</th>
+        <td><div class="track" aria-hidden="true"><i style="width:63.758%"></i>
+        <b style="width:7.826%"></b></div></td>
+        <td>0.505 秒</td><td>4.815 秒</td><td>0.591 秒</td>
+        <td>6.055 秒</td></tr><tr><th scope="row">09</th>
+        <td><div class="track" aria-hidden="true"><i style="width:73.610%"></i>
+        <b style="width:8.051%"></b></div></td>
+        <td>0.502 秒</td><td>5.559 秒</td><td>0.608 秒</td>
+        <td>6.747 秒</td></tr><tr><th scope="row">02</th>
+        <td><div class="track" aria-hidden="true"><i style="width:82.932%"></i>
+        <b style="width:7.746%"></b></div></td>
+        <td>0.519 秒</td><td>6.263 秒</td><td>0.585 秒</td>
+        <td>7.486 秒</td></tr><tr><th scope="row">10</th>
+        <td><div class="track" aria-hidden="true"><i style="width:92.572%"></i>
+        <b style="width:7.428%"></b></div></td>
+        <td>0.540 秒</td><td>6.991 秒</td><td>0.561 秒</td>
+        <td>8.166 秒</td></tr></tbody></table></div>
+    <p>10 次提交的发起时间跨度为 19.945 毫秒。服务端用时按任务状态时间戳计算，执行含写入结果。客户端每 0.2 秒轮询，提交至完成包括排队和轮询等待，下载另计。</p></section>
+    <section><h2>接口响应时间（毫秒）</h2><div class="scroller"><table><thead><tr><th>接口</th><th>请求数</th><th>P50</th><th>P95</th><th>最大值</th></tr></thead><tbody><tr><th>登录会话</th><td>58</td><td>637.42</td><td>887.79</td><td>1105.00</td></tr><tr><th>读取成片</th><td>10</td><td>73.42</td><td>857.07</td><td>857.07</td></tr><tr><th>制作记录</th><td>58</td><td>694.57</td><td>881.12</td><td>1093.80</td></tr><tr><th>照片库</th><td>58</td><td>713.02</td><td>841.39</td><td>1097.57</td></tr><tr><th>查询进度</th><td>76</td><td>318.19</td><td>673.14</td><td>683.47</td></tr><tr><th>提交任务</th><td>10</td><td>501.99</td><td>540.07</td><td>540.07</td></tr><tr><th>模板列表</th><td>58</td><td>649.02</td><td>844.25</td><td>1093.28</td></tr><tr><th>作品库</th><td>58</td><td>694.26</td><td>950.14</td><td>1102.50</td></tr></tbody></table></div>
+    <p>非推理查询按会话、模板、照片、作品和任务列表的 290 次请求统计。P95 采用升序第 ⌈0.95 × 样本数⌉ 项。含提交、轮询和读取成片的全部请求 P95 为 835.38 毫秒。</p></section>
+    <footer>Hivision / ONNX Runtime CPU　Windows 10　Python 3.11.9　SQLite 3.45.1<p>在本机回环地址启动独立服务。50 个独立账号完成注册和登录后，10 人使用同一张获授权的样本分别提交制证，另外 40 人查询数据，再执行 5 轮同步查询。成片逐张核验 JPEG、295 × 413 像素和 300 DPI。</p>
+    <p>注册、上传和一次预热不计入正式结果。首次预热提交至完成为 6.014 秒。结果仅反映本机本轮实测，不代表云写真、GPU 试穿或公网访问性能。</p></footer></main></html>

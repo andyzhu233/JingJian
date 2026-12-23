@@ -777,7 +777,11 @@
                     "template.availability",
                     "portrait.switch",
                     "tryon.switch",
-                    "cleanup.run"
+                    "cleanup.run",
+                    "account.status",
+                    "template.create",
+                    "template.update",
+                    "template.restore"
                   ],
                   "type": "string"
                 },
@@ -907,6 +911,249 @@
         }
       }
     },
+    "/api/v1/admin/templates": {
+      "post": {
+        "summary": "New Template",
+        "description": "创建下架的模板草稿。参考图只接受实际上传的 JPG、PNG 或 WebP。",
+        "operationId": "new_template_api_v1_admin_templates_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_new_template_api_v1_admin_templates_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/templates/{tid}": {
+      "put": {
+        "summary": "Edit Template",
+        "description": "按当前版本编辑，保留历史记录及原上下架状态。",
+        "operationId": "edit_template_api_v1_admin_templates__tid__put",
+        "parameters": [
+          {
+            "name": "tid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_edit_template_api_v1_admin_templates__tid__put"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/templates/{tid}/versions": {
+      "get": {
+        "summary": "Versions",
+        "operationId": "versions_api_v1_admin_templates__tid__versions_get",
+        "parameters": [
+          {
+            "name": "tid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tid"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 10,
+              "title": "Page Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/templates/{tid}/versions/{version}/file": {
+      "get": {
+        "summary": "Version Preview",
+        "operationId": "version_preview_api_v1_admin_templates__tid__versions__version__file_get",
+        "parameters": [
+          {
+            "name": "tid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tid"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Version"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/templates/{tid}/versions/{version}/restore": {
+      "post": {
+        "summary": "Restore",
+        "description": "将旧版另存为新版本。现有任务、版本记录和上架状态均保持不变。",
+        "operationId": "restore_api_v1_admin_templates__tid__versions__version__restore_post",
+        "parameters": [
+          {
+            "name": "tid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tid"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Version"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/overview": {
       "get": {
         "summary": "Overview",
@@ -924,10 +1171,22 @@
         }
       }
     },
+    "/api/v1/admin/performance": {
+      "get": {
+        "summary": "Performance",
+        "description": "打开随版本发布的脱敏并发测试报告。查看不会在用户库运行压力测试。",
+        "operationId": "performance_api_v1_admin_performance_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          }
+        }
+      }
+    },
     "/api/v1/admin/users": {
       "get": {
         "summary": "List Users",
-        "description": "只提供普通用户的用户名、注册时间和数量统计。",
+        "description": "只提供普通用户的账号标识、用户名、状态、注册时间和数量统计。",
         "operationId": "list_users_api_v1_admin_users_get",
         "parameters": [
           {
@@ -965,6 +1224,54 @@
             }
           }
         ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users/{uid}/status": {
+      "put": {
+        "summary": "Change Status",
+        "description": "禁用或解禁普通账号。状态改变、会话撤销和审计在同一事务中完成。",
+        "operationId": "change_status_api_v1_admin_users__uid__status_put",
+        "parameters": [
+          {
+            "name": "uid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Uid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountStatus"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -1320,11 +1627,44 @@
   },
   "components": {
     "schemas": {
+      "AccountStatus": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "enabled",
+          "reason"
+        ],
+        "title": "AccountStatus"
+      },
       "Availability": {
         "properties": {
           "available": {
             "type": "boolean",
             "title": "Available"
+          },
+          "expected_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Version"
           }
         },
         "type": "object",
@@ -1332,6 +1672,60 @@
           "available"
         ],
         "title": "Availability"
+      },
+      "Body_edit_template_api_v1_admin_templates__tid__put": {
+        "properties": {
+          "spec": {
+            "type": "string",
+            "title": "Spec",
+            "description": "JSON 格式，包含 expected_version"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "binary",
+                "contentMediaType": "application/octet-stream"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image"
+          }
+        },
+        "type": "object",
+        "required": [
+          "spec"
+        ],
+        "title": "Body_edit_template_api_v1_admin_templates__tid__put"
+      },
+      "Body_new_template_api_v1_admin_templates_post": {
+        "properties": {
+          "spec": {
+            "type": "string",
+            "title": "Spec",
+            "description": "JSON 格式的 name、type、params"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "binary",
+                "contentMediaType": "application/octet-stream"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image"
+          }
+        },
+        "type": "object",
+        "required": [
+          "spec"
+        ],
+        "title": "Body_new_template_api_v1_admin_templates_post"
       },
       "Body_upload_api_v1_photos_post": {
         "properties": {
@@ -1460,6 +1854,18 @@
             ],
             "title": "Template Id"
           },
+          "template_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Version"
+          },
           "consent_version": {
             "anyOf": [
               {
@@ -1479,6 +1885,21 @@
           "inputs"
         ],
         "title": "JobRequest"
+      },
+      "RestoreRequest": {
+        "properties": {
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expected_version"
+        ],
+        "title": "RestoreRequest"
       },
       "Switch": {
         "properties": {

@@ -90,12 +90,12 @@ $py = '.\backend\.venv\Scripts\python.exe'
 | 参数 | 含义 |
 | --- | --- |
 | `actor_id`、`target_id` | 管理员 UUID、目标模板 UUID，均可省略 |
-| `action` | `admin.login`、`template.availability`、`portrait.switch`、`tryon.switch`、`cleanup.run` |
+| `action` | `admin.login`、`account.status`、`template.create`、`template.update`、`template.restore`、`template.availability`、`portrait.switch`、`tryon.switch`、`cleanup.run` |
 | `outcome` | `succeeded`、`failed`、`pending`、`unknown` |
 | `start`、`end` | 需包含时区，左闭右开。使用 `Z` 或将时区里的加号写成 `%2B` |
 | `page`、`page_size` | 页码从 1 开始，默认每页 20 条，单页上限 100 条 |
 
-按发生时间和事件编号倒序。返回 `items`、`total`、`page` 和 `page_size`。单条事件仅含 `id`、`actor_id`、`target_id`、`action`、`outcome`、`created_at`、`before_value` 和 `after_value`。不记录原图、密码、Cookie、API Key、提示词或原始异常文本。
+按发生时间和事件编号倒序。返回 `items`、`total`、`page` 和 `page_size`。基础字段为 `id`、`actor_id`、`target_id`、`action`、`outcome`、`created_at`、`before_value` 和 `after_value`。账号和模板操作按需附带 `target_name`、`reason` 与 `revision`。不自动采集原图、密码、Cookie、API Key、提示词或原始异常。管理员填写原因时请勿包含个人敏感信息。
 
 模板更新和事件写入一同提交，一同回滚。云端开关由原项目写入配置文件，无法和数据库一起提交。程序先登记意图，成功后确认，写文件失败记为 `failed`。若中途进程退出，下次启动把未决记录转成 `unknown`，需要核对开关现状。这里只记录成功的管理员登录及上述两类管理动作，不追踪普通用户浏览行为。
 

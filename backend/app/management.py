@@ -5,13 +5,11 @@ from threading import Lock
 
 from sqlalchemy import func, select
 
-from . import audit, retention
+from . import accounts, audit, retention
 from .models import files, jobs, photos, users, works
 
 LOCAL_TIME = timezone(timedelta(hours=8))
-RUN_FIELDS = (
-    "id,source,started_at,finished_at,outcome,expired,removed,held,failed,skipped"
-)
+RUN_FIELDS = "id,source,started_at,finished_at,outcome,expired,removed,held,failed,skipped"
 
 
 def install(conn):
@@ -23,9 +21,7 @@ def install(conn):
         expired INTEGER, removed INTEGER, held INTEGER, failed INTEGER, skipped INTEGER
     )""")
     # Startup holds the process lock. Never report a crashed run as completed.
-    conn.exec_driver_sql(
-        "UPDATE jj_cleanup_runs SET outcome='interrupted' WHERE outcome='running'"
-    )
+    conn.exec_driver_sql("UPDATE jj_cleanup_runs SET outcome='interrupted' WHERE outcome='running'")
 
 
 class CleanupRunner:
@@ -55,8 +51,7 @@ class CleanupRunner:
                 outcome = "partial" if stats["failed"] else "succeeded"
             finally:
                 values = tuple(
-                    stats.get(k)
-                    for k in ("expired", "removed", "held", "failed", "skipped")
+                    stats.get(k) for k in ("expired", "removed", "held", "failed", "skipped")
                 )
                 with retention._write(self.engine) as conn:
                     conn.exec_driver_sql(
@@ -101,14 +96,10 @@ def production(conn, now):
         .one()
     )
     completed = stats["failed"] + stats["succeeded"]
-    stats["success_rate"] = (
-        round(100 * stats["succeeded"] / completed, 1) if completed else None
-    )
+    stats["success_rate"] = round(100 * stats["succeeded"] / completed, 1) if completed else None
     today = now.astimezone(LOCAL_TIME).date()
     first = today - timedelta(days=6)
-    start = retention.utc_string(
-        datetime.combine(first, datetime.min.time(), LOCAL_TIME)
-    )
+    start = retention.utc_string(datetime.combine(first, datetime.min.time(), LOCAL_TIME))
     counts = dict(
         conn.exec_driver_sql(
             """SELECT date(created_at,'+8 hours') day, count(*) FROM jobs
@@ -168,9 +159,7 @@ def overview(conn, *, auto_running):
     }
     for resource in (photos, works):
         snapshot[resource.name] = conn.scalar(
-            select(func.count())
-            .select_from(resource)
-            .where(retention.visible(resource, now=now))
+            select(func.count()).select_from(resource).where(retention.visible(resource, now=now))
         )
     return snapshot
 
@@ -195,6 +184,8 @@ def directory(conn, q, page, page_size):
 
     query = (
         select(
+            users.c.id,
+            accounts.enabled(users.c.id).label("enabled"),
             users.c.username,
             users.c.created_at,
             count(photos, retention.visible(photos, now=now)),
@@ -209,9 +200,7 @@ def directory(conn, q, page, page_size):
         .where(matches)
         .order_by(users.c.created_at.desc(), users.c.id.desc())
     )
-    entries = conn.execute(
-        query.limit(page_size).offset((page - 1) * page_size)
-    ).mappings()
+    entries = conn.execute(query.limit(page_size).offset((page - 1) * page_size)).mappings()
     return {
         "items": [dict(r) for r in entries],
         "total": total,
