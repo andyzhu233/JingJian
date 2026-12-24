@@ -14,6 +14,8 @@ LOG = logging.getLogger(__name__)
 MEDIA = ("photos", "works")
 DEADLINES = table("jj_deadlines", column("kind"), column("item_id"), column("expires_at"))
 INTERVAL = 900
+BATCH_SIZE = 64
+RETENTION_DAYS = 7
 
 
 def utc_string(now=None):
@@ -48,7 +50,7 @@ def install(conn):
         conn.exec_driver_sql(f"""CREATE TRIGGER IF NOT EXISTS jj_add_{kind}
             AFTER INSERT ON {kind} BEGIN
             INSERT INTO jj_deadlines(kind,item_id,expires_at) VALUES
-                ('{kind}', NEW.id, strftime('%Y-%m-%dT%H:%M:%fZ', NEW.created_at, '+7 days'));
+                ('{kind}', NEW.id, strftime('%Y-%m-%dT%H:%M:%fZ', NEW.created_at, '+{RETENTION_DAYS} days'));
             END""")
         conn.exec_driver_sql(f"""CREATE TRIGGER IF NOT EXISTS jj_remove_{kind}
             AFTER DELETE ON {kind} BEGIN
@@ -205,7 +207,7 @@ def drain(engine, root, tickets, *, now=None):
     return totals
 
 
-def sweep(engine, root, *, batch=64, now=None):
+def sweep(engine, root, *, batch=BATCH_SIZE, now=None):
     """Use fixed cutoffs and high-water marks, advancing even when an unlink fails."""
     if type(batch) is not int or not 1 <= batch <= 500:
         raise ValueError("batch must be an integer from 1 to 500")
@@ -260,14 +262,19 @@ def sweep(engine, root, *, batch=64, now=None):
     return totals
 
 
-async def maintenance(engine, root, stop, *, interval=INTERVAL):
+async def maintenance(engine, root, stop, *, interval=INTERVAL, runner=None):
     """Run off the event loop. Finish any transaction before disposing the engine."""
+    source = "startup"
     while not stop.is_set():
         try:
-            report = await asyncio.to_thread(sweep, engine, root)
-            if report["failed"]:
+            if runner is None:
+                report = await asyncio.to_thread(sweep, engine, root)
+            else:
+                report = await asyncio.to_thread(runner.run, source)
+            if report and report["failed"]:
                 LOG.warning("Media cleanup deferred %d file(s)", report["failed"])
         except Exception as exc:  # noqa: BLE001 - keep maintenance alive after a failed pass
             LOG.error("Media cleanup will retry after %s", type(exc).__name__)
+        source = "scheduled"
         with suppress(TimeoutError):
             await asyncio.wait_for(stop.wait(), timeout=interval)

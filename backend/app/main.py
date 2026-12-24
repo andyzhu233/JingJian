@@ -1,18 +1,23 @@
 import asyncio
 import os
+import secrets
 from contextlib import asynccontextmanager, contextmanager, suppress
 
 import httpx
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException
 
 from .api import admin, auth, jobs, photos, templates, works
-from .config import Settings
-from .db import initialize, open_engine
+from .billing import Bills
+from .billing import router as billing_router
+from .config import ROOT, Settings
+from .db import initialize, open_engine, passwords
 from .jobs import Scheduler
+from .management import CleanupRunner
 from .retention import maintenance
 
 
@@ -41,8 +46,10 @@ def create_app(settings=None, *, transport=None):
             engine = open_engine(config.data)
             try:
                 initialize(engine, config)
+                app.state.dummy_password_hash = passwords.hash(secrets.token_urlsafe(24))
                 async with httpx.AsyncClient(transport=transport, timeout=30) as client:
                     app.state.settings = config
+                    app.state.bills = Bills(config, reload_env=settings is None)
                     app.state.engine = engine
                     app.state.client = client
                     scheduler = Scheduler(engine, config, client)
@@ -50,7 +57,10 @@ def create_app(settings=None, *, transport=None):
                     dispatch = asyncio.create_task(scheduler.loop())
                     app.state.dispatch = dispatch
                     stop_cleanup = asyncio.Event()
-                    cleanup = asyncio.create_task(maintenance(engine, config.data, stop_cleanup))
+                    runner = app.state.cleanup_runner = CleanupRunner(engine, config.data)
+                    cleanup = app.state.cleanup_task = asyncio.create_task(
+                        maintenance(engine, config.data, stop_cleanup, runner=runner)
+                    )
                     try:
                         yield
                     finally:
@@ -80,7 +90,8 @@ def create_app(settings=None, *, transport=None):
             if isinstance(exc.detail, dict)
             else {"code": f"HTTP_{exc.status_code}", "message": str(exc.detail)}
         )
-        return JSONResponse({"error": error}, status_code=exc.status_code, headers=exc.headers)
+        headers = {"Cache-Control": "private, no-store", **(exc.headers or {})}
+        return JSONResponse({"error": error}, status_code=exc.status_code, headers=headers)
 
     @app.exception_handler(RequestValidationError)
     async def invalid(request: Request, exc: RequestValidationError):
@@ -109,9 +120,18 @@ def create_app(settings=None, *, transport=None):
     api = APIRouter(prefix="/api/v1", dependencies=[Depends(auth.browser_session)])
     for module in (auth, photos, templates, jobs, works, admin):
         api.include_router(module.router)
+    api.include_router(billing_router)
     app.include_router(api)
+
+    frontend = ROOT / "frontend"
+    if (frontend / "index.html").is_file():
+        app.mount("/studio", StaticFiles(directory=frontend), name="studio")
+
+        @app.get("/", include_in_schema=False)
+        def home():
+            return FileResponse(frontend / "index.html")
+
     return app
 
 
 app = create_app()
-# JJ-A04-v1 61d8298038ed6cdd4bdd170c6f1b3796855c154b dd8436e77c279d5dbf46a829a39889b06287c6c7ccd80143a785706f747ae137

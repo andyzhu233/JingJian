@@ -98,6 +98,66 @@
       },
       "available": true,
       "asset_file_id": "4ca523c2-1c89-45c0-bbd3-7bcc1a331009"
+    },
+    {
+      "id": "5ad91aa2-e84f-45a5-aa50-dc7feba00100",
+      "type": "garment",
+      "name": "松绿棒球服",
+      "params": {
+        "garment_photo_type": "flat-lay"
+      },
+      "available": true,
+      "asset_file_id": "5ad91aa2-e84f-45a5-aa50-dc7feba00200"
+    },
+    {
+      "id": "5ad91aa2-e84f-45a5-aa50-dc7feba00101",
+      "type": "garment",
+      "name": "水洗牛仔夹克",
+      "params": {
+        "garment_photo_type": "flat-lay"
+      },
+      "available": true,
+      "asset_file_id": "5ad91aa2-e84f-45a5-aa50-dc7feba00201"
+    },
+    {
+      "id": "5ad91aa2-e84f-45a5-aa50-dc7feba00102",
+      "type": "garment",
+      "name": "奶油绞花毛衣",
+      "params": {
+        "garment_photo_type": "flat-lay"
+      },
+      "available": true,
+      "asset_file_id": "5ad91aa2-e84f-45a5-aa50-dc7feba00202"
+    },
+    {
+      "id": "5ad91aa2-e84f-45a5-aa50-dc7feba00103",
+      "type": "garment",
+      "name": "炭灰西装",
+      "params": {
+        "garment_photo_type": "flat-lay"
+      },
+      "available": true,
+      "asset_file_id": "5ad91aa2-e84f-45a5-aa50-dc7feba00203"
+    },
+    {
+      "id": "5ad91aa2-e84f-45a5-aa50-dc7feba00104",
+      "type": "garment",
+      "name": "雾紫连帽衫",
+      "params": {
+        "garment_photo_type": "flat-lay"
+      },
+      "available": true,
+      "asset_file_id": "5ad91aa2-e84f-45a5-aa50-dc7feba00204"
+    },
+    {
+      "id": "5ad91aa2-e84f-45a5-aa50-dc7feba00105",
+      "type": "garment",
+      "name": "绯红盘扣衫",
+      "params": {
+        "garment_photo_type": "flat-lay"
+      },
+      "available": true,
+      "asset_file_id": "5ad91aa2-e84f-45a5-aa50-dc7feba00205"
     }
   ],
   "assets": [
@@ -169,6 +229,66 @@
       "license": "Pexels License",
       "license_url": "https://www.pexels.com/license/",
       "usage": "内置摄影风格参考；仅参考布光、色彩、服装氛围和构图，不迁移参考人物身份。"
+    },
+    {
+      "id": "5ad91aa2-e84f-45a5-aa50-dc7feba00200",
+      "path": "materials/tryon-varsity.png",
+      "source_file": "assets/materials/tryon-varsity.png",
+      "mime_type": "image/png",
+      "width": 1254,
+      "height": 1254,
+      "source": "AI 生成的原创服装平铺图",
+      "usage": "虚拟试穿示例"
+    },
+    {
+      "id": "5ad91aa2-e84f-45a5-aa50-dc7feba00201",
+      "path": "materials/tryon-denim.png",
+      "source_file": "assets/materials/tryon-denim.png",
+      "mime_type": "image/png",
+      "width": 1254,
+      "height": 1254,
+      "source": "AI 生成的原创服装平铺图",
+      "usage": "虚拟试穿示例"
+    },
+    {
+      "id": "5ad91aa2-e84f-45a5-aa50-dc7feba00202",
+      "path": "materials/tryon-knit.png",
+      "source_file": "assets/materials/tryon-knit.png",
+      "mime_type": "image/png",
+      "width": 1254,
+      "height": 1254,
+      "source": "AI 生成的原创服装平铺图",
+      "usage": "虚拟试穿示例"
+    },
+    {
+      "id": "5ad91aa2-e84f-45a5-aa50-dc7feba00203",
+      "path": "materials/tryon-blazer.png",
+      "source_file": "assets/materials/tryon-blazer.png",
+      "mime_type": "image/png",
+      "width": 1254,
+      "height": 1254,
+      "source": "AI 生成的原创服装平铺图",
+      "usage": "虚拟试穿示例"
+    },
+    {
+      "id": "5ad91aa2-e84f-45a5-aa50-dc7feba00204",
+      "path": "materials/tryon-hoodie.png",
+      "source_file": "assets/materials/tryon-hoodie.png",
+      "mime_type": "image/png",
+      "width": 1254,
+      "height": 1254,
+      "source": "AI 生成的原创服装平铺图",
+      "usage": "虚拟试穿示例"
+    },
+    {
+      "id": "5ad91aa2-e84f-45a5-aa50-dc7feba00205",
+      "path": "materials/tryon-tang.png",
+      "source_file": "assets/materials/tryon-tang.png",
+      "mime_type": "image/png",
+      "width": 1254,
+      "height": 1254,
+      "source": "AI 生成的原创服装平铺图",
+      "usage": "虚拟试穿示例"
     }
   ]
 }

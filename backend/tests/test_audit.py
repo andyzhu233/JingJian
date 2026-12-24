@@ -61,6 +61,22 @@ class AuditTests(unittest.TestCase):
     def get(self, query=None, url="audit"):
         return self.client.get(URL + url, params=query or {}, headers={"test-user": ADMIN})
 
+    def test_existing_admin_history_is_preserved_when_adding_console_actions(self):
+        with self.engine.begin() as conn:
+            conn.exec_driver_sql("DROP TABLE jj_audit")
+            conn.exec_driver_sql("""CREATE TABLE jj_audit(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,actor_id TEXT NOT NULL,target_id TEXT,
+                action TEXT CHECK(action IN ('admin.login','template.availability','portrait.switch')),
+                outcome TEXT,created_at TEXT,before_value INTEGER,after_value INTEGER)""")
+            conn.exec_driver_sql("CREATE INDEX jj_audit_latest ON jj_audit(created_at DESC,id DESC)")
+            audit.admin_login(conn, ADMIN, now=DATE)
+            audit.install(conn)
+            audit.switch_tryon(conn, ADMIN, False)
+            audit.install(conn)
+            self.assertFalse(audit.tryon_enabled(conn))
+        rows = self.get().json()["items"]
+        self.assertEqual([(r["id"], r["action"]) for r in rows], [(2, "tryon.switch"), (1, "admin.login")])
+
     def test_anonymous_and_regular_accounts_cannot_read_reports(self):
         for page in ["audit", "cleanup"]:
             self.assertEqual(self.client.get(URL + page).status_code, 403)

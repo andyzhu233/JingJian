@@ -6,7 +6,8 @@ from fastapi import APIRouter, Depends, Header, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import func, select
 
-from .. import qwen_provider, retention
+from .. import accounts, audit, catalog, qwen_provider, retention
+from ..billing import day_window
 from ..config import CONSENT_VERSION, id_photo_ready
 from ..db import paginate, write
 from ..models import api_usage, job_inputs, jobs, photos, templates, utc, uuid, works
@@ -63,6 +64,7 @@ class JobRequest(Params):
     )
     params: dict = Field(default_factory=dict)
     template_id: str | None = None
+    template_version: int | None = Field(default=None, ge=1)
     consent_version: str | None = None
 
 
@@ -71,8 +73,10 @@ PUBLIC = [
     jobs.c.type,
     jobs.c.status,
     jobs.c.step,
+    jobs.c.sample_step,
     jobs.c.params,
     jobs.c.template_id,
+    catalog.job_version(jobs),
     jobs.c.mock,
     jobs.c.error,
     jobs.c.output_count,
@@ -84,7 +88,9 @@ PUBLIC = [
 def detail(conn, jid, uid):
     row = (
         conn.execute(
-            select(*PUBLIC).where(jobs.c.id == jid, jobs.c.user_id == uid, jobs.c.deleted_at.is_(None))
+            select(*PUBLIC).where(
+                jobs.c.id == jid, jobs.c.user_id == uid, jobs.c.deleted_at.is_(None)
+            )
         )
         .mappings()
         .one_or_none()
@@ -94,7 +100,7 @@ def detail(conn, jid, uid):
     outputs = [
         dict(w)
         for w in conn.execute(
-            select(works.c.id, works.c.kind, works.c.position)
+            select(works.c.id, works.c.kind, works.c.position, retention.expires_at(works))
             .where(works.c.job_id == jid, works.c.user_id == uid, retention.visible(works))
             .order_by(works.c.position)
         ).mappings()
@@ -105,17 +111,50 @@ def detail(conn, jid, uid):
     warnings = []
     if row["mock"]:
         warnings.append("开发 Mock，仅用于接口联调")
-    if row["type"] == "portrait" and row["status"] == "succeeded" and row["output_count"] < requested:
+    if (
+        row["type"] == "portrait"
+        and row["status"] == "succeeded"
+        and row["output_count"] < requested
+    ):
         warnings.append("可用写真数量少于请求数量")
     return dict(row, works=outputs, requested_count=requested, warnings=warnings)
 
 
+@router.get("/budget")
+def budget(request: Request, uid: str = Depends(user_id)):
+    cfg = request.app.state.settings
+    today, start, end = day_window()
+    costs = select(
+        func.coalesce(func.sum(api_usage.c.settled_microyuan), 0),
+        func.coalesce(func.sum(api_usage.c.reserved_microyuan), 0),
+    ).where(api_usage.c.created_at >= start, api_usage.c.created_at < end)
+    with request.app.state.engine.connect() as conn:
+        # Show the user's numbers and the shared budget at the same instant.
+        conn.exec_driver_sql("BEGIN")
+        spent, reserved = conn.execute(costs).one()
+        personal, held = conn.execute(costs.where(api_usage.c.user_id == uid)).one()
+    return {
+        "day": today,
+        "personal": personal,
+        "held": held,
+        "spent": spent,
+        "reserved": reserved,
+        "daily": cfg.daily_budget,
+        "per_job": cfg.job_budget,
+        "remaining": max(0, cfg.daily_budget - spent - reserved),
+    }
+
+
 def reserve(conn, settings, uid, jid, inputs, n):
     cost = qwen_provider.estimate_portrait_microyuan(inputs, n)
+    created = utc()
+    _, start, end = day_window(created)
     daily = conn.scalar(
         select(
-            func.coalesce(func.sum(api_usage.c.reserved_microyuan + api_usage.c.settled_microyuan), 0)
-        ).where(api_usage.c.created_at >= utc()[:10])
+            func.coalesce(
+                func.sum(api_usage.c.reserved_microyuan + api_usage.c.settled_microyuan), 0
+            )
+        ).where(api_usage.c.created_at >= start, api_usage.c.created_at < end)
     )
     if cost > settings.job_budget or daily + cost > settings.daily_budget:
         raise problem(429, "BUDGET_EXCEEDED", "写真预算不足")
@@ -124,6 +163,7 @@ def reserve(conn, settings, uid, jid, inputs, n):
             user_id=uid,
             job_id=jid,
             provider="bailian",
+            created_at=created,
             model=settings.model,
             reserved_microyuan=cost,
             state="reserved",
@@ -140,10 +180,17 @@ def submit(
     uid: str = Depends(user_id),
 ):
     settings = request.app.state.settings
+    if body.template_version is not None and not body.template_id:
+        raise problem(422, "INVALID_TEMPLATE_VERSION", "指定模板版本时必须选择模板")
+    identity = body.model_dump()
+    if body.template_version is None:
+        identity.pop("template_version")
     digest = hashlib.sha256(
-        json.dumps(body.model_dump(), sort_keys=True, separators=(",", ":")).encode()
+        json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
     with write(request.app.state.engine) as conn:
+        if not conn.scalar(select(accounts.enabled(uid))):
+            raise problem(403, "ACCOUNT_DISABLED", "该账号已被禁用，请联系管理员")
         old = (
             conn.execute(
                 select(jobs.c.id, jobs.c.digest, jobs.c.deleted_at).where(
@@ -166,12 +213,14 @@ def submit(
         params = body.params.copy()
         asset_file_id = None
         if body.template_id:
-            expected = {"id_photo": "id_photo", "virtual_tryon": "garment", "portrait": "portrait_style"}[
-                kind
-            ]
+            expected = {
+                "id_photo": "id_photo",
+                "virtual_tryon": "garment",
+                "portrait": "portrait_style",
+            }[kind]
             template = (
                 conn.execute(
-                    select(templates).where(
+                    select(templates, catalog.latest()).where(
                         templates.c.id == body.template_id,
                         templates.c.available.is_(True),
                         templates.c.type == expected,
@@ -182,10 +231,12 @@ def submit(
             )
             if template is None:
                 raise not_found()
+            catalog.assert_version(template, body.template_version)
             if kind == "portrait" and "prompt" in params and template["params"].get("prompt"):
                 params["prompt"] = template["params"]["prompt"] + "\n" + params["prompt"]
             params = {**template["params"], **params}
-            asset_file_id = template["asset_file_id"]
+            if kind != "id_photo":
+                asset_file_id = template["asset_file_id"]
         roles = sorted(item.role for item in body.inputs)
         valid = {
             "id_photo": roles == ["person"] and not asset_file_id,
@@ -198,15 +249,21 @@ def submit(
         }
         if not valid[kind]:
             raise problem(422, "INVALID_INPUTS", "输入图片角色或数量不符合任务要求", "inputs")
-        inputs = [(item.role, owned(conn, photos, uid, item.photo_id)["file_id"]) for item in body.inputs]
+        inputs = [
+            (item.role, owned(conn, photos, uid, item.photo_id)["file_id"]) for item in body.inputs
+        ]
         if asset_file_id:
             inputs.append(("garment" if kind == "virtual_tryon" else "style", asset_file_id))
-        schema = {"id_photo": IDParams, "virtual_tryon": TryOnParams, "portrait": PortraitParams}[kind]
+        schema = {"id_photo": IDParams, "virtual_tryon": TryOnParams, "portrait": PortraitParams}[
+            kind
+        ]
         try:
             params = schema.model_validate(params).model_dump()
         except ValidationError as exc:
             issue = exc.errors()[0]
-            raise problem(422, "INVALID_PARAMS", issue["msg"], "params." + str(issue["loc"][0])) from exc
+            raise problem(
+                422, "INVALID_PARAMS", issue["msg"], "params." + str(issue["loc"][0])
+            ) from exc
 
         if kind == "id_photo" and params["width"] * params["height"] > 40_000_000:
             raise problem(422, "INVALID_PARAMS", "输出像素超过上限", "params.width")
@@ -225,6 +282,8 @@ def submit(
                     )
                 if not (settings.api_key and settings.api_host):
                     raise problem(503, "PROVIDER_UNAVAILABLE", "百炼未配置或适配器未就绪")
+        if kind == "virtual_tryon" and not audit.tryon_enabled(conn):
+            raise problem(503, "TRYON_DISABLED", "虚拟试穿已暂停接单")
         if kind == "virtual_tryon" and not mock and not settings.worker_token:
             raise problem(503, "WORKER_UNAVAILABLE", "GPU Worker 未配置")
         jid = uuid()
@@ -243,6 +302,8 @@ def submit(
                 mock=mock,
             )
         )
+        if body.template_id:
+            catalog.pin_job(conn, jid, body.template_id, template["version"])
         if kind == "portrait" and not mock:
             reserve(conn, settings, uid, jid, len(inputs), params["n"])
         conn.execute(
@@ -256,7 +317,9 @@ def submit(
 
 
 @router.get("")
-def listing(request: Request, page: Page = 1, page_size: PageSize = 20, uid: str = Depends(user_id)):
+def listing(
+    request: Request, page: Page = 1, page_size: PageSize = 20, uid: str = Depends(user_id)
+):
     with request.app.state.engine.connect() as conn:
         return paginate(
             conn,
@@ -300,4 +363,3 @@ def remove(jid: str, request: Request, uid: str = Depends(user_id)):
         conn.execute(jobs.update().where(jobs.c.id == jid).values(**changes))
         tickets = release_files(conn, refs)
     retention.drain(request.app.state.engine, request.app.state.settings.data, tickets)
-# JJ-A04-v1 1244fe961299aabae527e0696f5da3c9d7aa079d 6c5028b5c31ab52b49c4cbc44a9513e77efd920f71dd7d3dcddaa32af18d1426

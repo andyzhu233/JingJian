@@ -311,7 +311,13 @@ def test_template_visibility_and_preview(config):
             image.load()
             assert image.format == "JPEG"
 
-        garment = c.get(API + "/templates?type=garment").json()["items"][0]
+        garments = c.get(API + "/templates?type=garment").json()["items"]
+        assert len({t["asset_file_id"] for t in garments}) >= 7
+        for item in garments:
+            assert item["params"]["garment_photo_type"] == "flat-lay"
+            with Image.open(io.BytesIO(c.get(item["preview_url"]).content)) as preview_image:
+                preview_image.verify()
+        garment = garments[0]
         png_preview = c.get(garment["preview_url"])
         assert png_preview.status_code == 200
         assert png_preview.headers["content-type"] == "image/png"
@@ -423,11 +429,13 @@ def test_gpu_contract_templates_and_admin(config):
         health = result.json()
         assert health["sqlite"]["status"] == "ok" and health["backend"]["scheduler_running"]
         assert not health["portrait"]["enabled"] and not health["gpu_worker"]["model_loaded"]
-        assert not c.get(API + "/templates?type=garment").json()["items"]
+        visible = c.get(API + "/templates?type=garment").json()["items"]
+        assert {t["id"] for t in visible} == {t["id"] for t in catalog["items"]} - {template_id}
     with TestClient(create_app(config, transport=transport)) as c:
         account(c, "admin", login=True)
         assert not c.get(API + "/admin/health").json()["portrait"]["enabled"]
-        assert not c.get(API + "/templates?type=garment").json()["items"]
+        visible = c.get(API + "/templates?type=garment").json()["items"]
+        assert {t["id"] for t in visible} == {t["id"] for t in catalog["items"]} - {template_id}
 
 
 @pytest.fixture
@@ -612,6 +620,26 @@ def test_atomic_budget_and_deleted_paid_job(config, cloud):
                 return conn.scalar(select(api_usage.c.settled_microyuan))
 
         until(settled)
+        from datetime import datetime, timedelta
+
+        from app.billing import day_window
+        from app.models import utc
+        _, start, _ = day_window()
+        assert c.get(API + "/jobs/budget").json()["personal"] == settled()
+        with app.state.engine.begin() as conn:
+            conn.execute(api_usage.update().values(
+                created_at=utc(datetime.fromisoformat(start) - timedelta(milliseconds=1))))
+        assert c.get(API + "/jobs/budget").json()["remaining"] == 200000
+        ledger = c.get(API + "/billing/personal").json()
+        assert ledger["days"][-2]["amount"] == settled() and ledger["days"][-1]["amount"] == 0
+        assert ledger["items"][0]["job_id"] == jid
+        with app.state.engine.begin() as conn:
+            conn.execute(api_usage.update().values(created_at=start))
+        assert c.get(API + "/jobs/budget").json()["personal"] == settled()
+        assert post_job(c, payload, "after-reset").status_code == 429
+        account(c, "other")
+        assert not c.get(API + "/billing/personal").json()["items"]
+        account(c, "alice", login=True)
         assert counts["post"] == 1 and c.get(API + "/works").json()["total"] == 0
         assert counts["download"] == 0
 
@@ -837,7 +865,11 @@ def test_source_file_style_initialization_and_automatic_input(config, template_i
                 if "source_file" in asset:
                     assert copied.read_bytes() == (root / asset["source_file"]).read_bytes()
                     with Image.open(copied) as image:
-                        assert image.format == "JPEG" and max(image.size) == 1024
+                        assert image.size == (asset["width"], asset["height"])
+                        if row["mime_type"] == "image/png":
+                            assert image.format == "PNG" and min(image.size) >= 1024
+                        else:
+                            assert image.format == "JPEG" and max(image.size) == 1024
                         assert not image.getexif()
                 else:
                     assert copied.read_bytes() == base64.b64decode(asset["png_base64"])
@@ -933,10 +965,24 @@ def test_origin_preflight_and_admin_routes(config):
     app = create_app(config)
     routes = {path.removeprefix(API) for path in app.openapi()["paths"] if "/admin/" in path}
     assert routes == {
+        "/admin/users/{uid}/enabled",
+        "/admin/jobs",
+        "/admin/jobs/{jid}/cancel",
+        "/admin/performance",
+        "/admin/templates",
+        "/admin/templates/{tid}",
+        "/admin/templates/{tid}/versions",
+        "/admin/templates/{tid}/versions/{version}/file",
+        "/admin/templates/{tid}/versions/{version}/restore",
         "/admin/templates/{template_id}/availability",
         "/admin/jobs/failed",
         "/admin/usage",
         "/admin/portrait-switch",
+        "/admin/tryon-switch",
+        "/admin/overview",
+        "/admin/users",
+        "/admin/cleanup/run",
+        "/admin/cleanup/runs",
         "/admin/audit",
         "/admin/cleanup",
         "/admin/health",
@@ -954,4 +1000,62 @@ def test_origin_preflight_and_admin_routes(config):
         assert (
             "access-control-allow-origin" not in c.options(API + "/jobs", headers=headers).headers
         )
-# JJ-A04-v1 64f9971e76eadc0896699886866867f0506fe793 8ad04130df243e11697d859fdac1fca1f8f5000cbd583d24c8c9f38f583dc1b4
+
+
+def test_studio_accounts_budget_and_admin(config):
+    with TestClient(create_app(config)) as c:
+        uid = account(c, "profile-test")
+        assert c.get(API + "/jobs/budget").json()["remaining"] == config.daily_budget
+        assert c.get(API + "/admin/users").status_code == 403
+        assert c.get(API + "/admin/jobs").status_code == 403
+        assert c.patch(API + "/auth/profile", json={"nickname": "小朱"}).json()["nickname"] == "小朱"
+        avatar = c.post(API + "/auth/avatar", files={"file": ("icon.png", image_bytes())})
+        assert avatar.json()["avatar"].startswith("data:image/jpeg;base64,")
+        assert c.post(API + "/auth/password", json={"current": "bad", "replacement": "new-password"}).status_code == 403
+        changed = c.post(API + "/auth/password", json={"current": "user-password", "replacement": "new-password"})
+        assert changed.status_code == 200
+        assert changed.json()["csrf_token"] != c.headers["X-CSRF-Token"]
+        account(c, "admin", login=True)
+        assert c.get(API + "/admin/users").json()["total"] == 2
+        assert c.put(API + f"/admin/users/{uid}/enabled", json={"enabled": False}).status_code == 200
+        creds = {"username": "profile-test", "password": "new-password"}
+        assert c.post(API + "/auth/login", json=creds).status_code == 403
+        assert c.put(API + f"/admin/users/{uid}/enabled", json={"enabled": True}).status_code == 200
+        assert c.post(API + "/auth/login", json=creds).status_code == 200
+
+
+def test_billing_day_and_official_pagination(config):
+    from unittest.mock import Mock
+
+    from alibabacloud_bssopenapi20171214 import models as sdk
+    from app.billing import day_window
+
+    assert day_window("2026-12-31T15:59:59.999Z")[0] == "2026-12-31"
+    assert day_window("2026-12-31T16:00:00.000Z") == (
+        "2027-01-01", "2026-12-31T16:00:00.000Z", "2027-01-01T16:00:00.000Z")
+    app = create_app(replace(config, billing_id="fake", billing_secret="fake", billing_product=""))
+    with TestClient(app) as c:
+        account(c, "viewer")
+        assert c.get(API + "/billing/official").status_code == 403
+        assert len(c.get(API + "/billing/personal").json()["days"]) == 7
+        account(c, "admin", login=True)
+        bills = app.state.bills
+        bills.client = bills.connect()
+        def respond(req):
+            assert req.billing_cycle == req.billing_date[:7] and req.granularity == "DAILY"
+            return sdk.DescribeInstanceBillResponse().from_map({"body": {
+                "Success": True, "Data": {"NextToken": None if req.next_token else "page2",
+                "Items": [{"ProductName": "大模型服务平台百炼", "Currency": "CNY",
+                           "BillingDate": req.billing_date, "PretaxAmount": 0.121234},
+                          {"ProductName": "ECS", "PretaxAmount": 100}]}}})
+        call = bills.client.describe_instance_bill = Mock(side_effect=respond)
+        report = c.get(API + "/billing/official?history=true").json()
+        assert report["status"] == "ok" and report["total"] == 14
+        assert all(day["amount"] == 242468 for day in report["days"])
+        assert len(c.get(API + "/billing/official?history=true&page=2").json()["items"]) == 4
+        assert call.call_count == 14
+        bills.cache.clear()
+        call.side_effect = ValueError("secret-error")
+        failed = c.get(API + "/billing/official")
+        assert "secret-error" not in failed.text and failed.json()["status"] == "error"
+        assert failed.json()["days"][-1]["amount"] is None

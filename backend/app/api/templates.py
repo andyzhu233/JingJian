@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse
 from sqlalchemy import or_, select
 
-from .. import qwen_provider
+from .. import audit, catalog, qwen_provider
 from ..config import CONSENT_VERSION, id_photo_ready
 from ..db import paginate
 from ..models import files, templates, users
@@ -31,9 +31,7 @@ async def gpu_health(request):
 
 @router.get(
     "",
-    responses={
-        403: {"description": "FORBIDDEN，只有管理员可使用 include_unavailable=true"}
-    },
+    responses={403: {"description": "FORBIDDEN，只有管理员可使用 include_unavailable=true"}},
 )
 async def listing(
     request: Request,
@@ -48,17 +46,21 @@ async def listing(
     preview_url 为参考图的相对路径，没有参考图时为 null。预览请求需携带登录 Cookie。
     """
     settings = request.app.state.settings
-    query = select(templates).order_by(templates.c.id)
+    query = select(templates, catalog.latest()).order_by(templates.c.created_at, templates.c.id)
     if include_unavailable:
         admin_id(request)
+        query = query.order_by(None).order_by(templates.c.created_at.desc(), templates.c.id.desc())
     else:
         query = query.where(templates.c.available.is_(True))
     if type is not None:
         query = query.where(templates.c.type == type)
     with request.app.state.engine.connect() as conn:
         result = paginate(conn, query, page, page_size)
-    for item in result["items"]:
-        item["preview_url"] = f"/api/v1/templates/{item['id']}/file" if item["asset_file_id"] else None
+        switches = {
+            "virtual_tryon": audit.tryon_enabled(conn),
+            "portrait": settings.portrait_enabled(),
+        }
+    result["items"] = [catalog.public(item) for item in result["items"]]
     gpu = await gpu_health(request)
     caps = {
         "id_photo": {"available": id_photo_ready(), "execution": "local"},
@@ -69,7 +71,6 @@ async def listing(
                 and settings.api_key
                 and settings.job_budget > 0
                 and settings.daily_budget > 0
-                and settings.portrait_enabled()
             ),
             "execution": "cloud",
             "provider": "bailian",
@@ -81,10 +82,13 @@ async def listing(
     }
     for kind in settings.mock_types:
         caps[kind] = {
-            "available": kind != "portrait" or settings.portrait_enabled(),
+            "available": True,
             "execution": "local",
             "mock": True,
         }
+    for kind, enabled in switches.items():
+        caps[kind]["enabled"] = enabled
+        caps[kind]["available"] &= enabled
     return dict(result, capabilities=caps)
 
 
@@ -102,7 +106,9 @@ def preview(tid: str, request: Request, uid: str = Depends(user_id)):
     query = (
         select(files.c.path, files.c.mime_type)
         .join(templates, templates.c.asset_file_id == files.c.id)
-        .where(templates.c.id == tid, or_(templates.c.available, is_admin))
+        .where(
+            templates.c.id == tid, files.c.user_id.is_(None), or_(templates.c.available, is_admin)
+        )
     )
     with request.app.state.engine.connect() as conn:
         file = conn.execute(query).one_or_none()

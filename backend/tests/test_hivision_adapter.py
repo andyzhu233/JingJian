@@ -137,7 +137,8 @@ def test_multiple_faces_reported(tmp_path):
 
 
 def test_glasses_portrait_does_not_detect_clothing_as_second_face(tmp_path):
-    person = PERSON.parents[2] / "e2e_test/inputs/id_person_1.jpg"
+    # Synthetic ImageGen portrait with glasses and a patterned jacket.
+    person = Path(__file__).parent / "fixtures/glasses.jpg"
     outputs = adapter.run_id_photo(person, tmp_path, {
         "width": 295, "height": 413, "background": "blue",
     })
@@ -175,3 +176,20 @@ def test_shared_creator_keeps_concurrent_outputs_separate(tmp_path):
         np.testing.assert_allclose(image.getpixel((0, 0)), (255, 255, 255), atol=3)
     with Image.open(red_output["path"]) as image:
         np.testing.assert_allclose(image.getpixel((0, 0)), (255, 0, 0), atol=3)
+
+
+def test_smooth_outline_reduces_jagged_steps_and_preserves_hair():
+    alpha = np.zeros((413, 295), dtype=np.uint8)
+    alpha[20:90, 115] = 200
+    edge = np.where((np.arange(413) // 2) % 2, 80, 83)
+    for y in range(120, 413):
+        alpha[y, edge[y]:220] = 255
+    refined = adapter._smooth_outline(alpha)
+    # The integrated opacity of each row follows the subpixel edge position.
+    before = alpha[240:400].sum(axis=1).std()
+    after = refined[240:400].sum(axis=1).std()
+    assert after < before * 0.5
+    assert refined[50, 115] > 128
+    assert refined[300, 10] == 0
+    assert refined[300, 160] == 255
+    assert abs(int(refined[240:400].sum()) - int(alpha[240:400].sum())) < 160 * 255

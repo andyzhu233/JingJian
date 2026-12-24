@@ -15,6 +15,7 @@ if (Test-Path -LiteralPath $pidFile) {
 
 foreach ($line in Get-Content -LiteralPath (Join-Path $root '.env') -Encoding UTF8) {
     $line = $line.Trim()
+    if ($line -match '^(ALIBABA_CLOUD_ACCESS_KEY_ID|ALIBABA_CLOUD_ACCESS_KEY_SECRET|ALIBABA_CLOUD_SECURITY_TOKEN|BSS_PRODUCT_CODE)\s*=') { continue }
     if ($line -eq '' -or $line.StartsWith('#')) { continue }
     $parts = $line.Split([char[]]'=', 2)
     $value = $parts[1].Trim()
