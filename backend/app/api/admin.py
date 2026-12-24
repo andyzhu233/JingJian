@@ -4,8 +4,8 @@ from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from ..db import paginate, write
-from ..models import api_usage, jobs, templates
-from . import Page, PageSize, not_found
+from ..models import api_usage, jobs, templates, users, sessions, utc
+from . import Page, PageSize, not_found, problem
 from .auth import admin_id
 from .templates import gpu_health
 
@@ -90,3 +90,47 @@ async def health(request: Request):
             "model": settings.model,
         },
     }
+
+
+@router.get("/users")
+def user_list(request: Request, page: Page = 1, page_size: PageSize = 20):
+    with request.app.state.engine.connect() as conn:
+        return paginate(conn, select(
+            users.c.id, users.c.username, users.c.nickname, users.c.disabled, users.c.is_admin
+        ).order_by(users.c.created_at.desc(), users.c.id), page, page_size)
+
+
+@router.put("/users/{uid}/enabled")
+def set_user_enabled(uid: str, body: Switch, request: Request):
+    with write(request.app.state.engine) as conn:
+        if not conn.execute(users.update().where(
+            users.c.id == uid, users.c.is_admin.is_(False)
+        ).values(disabled=not body.enabled)).rowcount:
+            raise problem(403, "PROTECTED", "只能管理普通用户")
+        if not body.enabled:
+            conn.execute(sessions.delete().where(sessions.c.user_id == uid))
+    return body
+
+
+@router.get("/jobs")
+def job_list(request: Request, page: Page = 1, page_size: PageSize = 20):
+    query = select(
+        jobs.c.id, users.c.username, jobs.c.type, jobs.c.status, jobs.c.created_at,
+        jobs.c.step, jobs.c.sample_step
+    ).join(users).where(jobs.c.deleted_at.is_(None)).order_by(jobs.c.created_at.desc(), jobs.c.id)
+    with request.app.state.engine.connect() as conn:
+        return paginate(conn, query, page, page_size)
+
+
+@router.post("/jobs/{jid}/cancel")
+def cancel_queued(jid: str, request: Request):
+    with write(request.app.state.engine) as conn:
+        changed = conn.execute(jobs.update().where(
+            jobs.c.id == jid, jobs.c.status == "queued", jobs.c.deleted_at.is_(None)
+        ).values(status="cancelled", step="cancelled", updated_at=utc()))
+        if not changed.rowcount:
+            raise problem(409, "NOT_QUEUED", "任务已离开队列，请刷新")
+        conn.execute(api_usage.update().where(api_usage.c.job_id == jid).values(
+            reserved_microyuan=0, state="released"
+        ))
+    return {"status": "cancelled"}

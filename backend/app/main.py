@@ -12,6 +12,7 @@ from starlette.exceptions import HTTPException
 
 from .api import admin, auth, jobs, photos, templates, works
 from .config import ROOT, Settings
+from .billing import Bills, router as billing_router
 from .db import initialize, open_engine
 from .jobs import Scheduler
 
@@ -43,6 +44,7 @@ def create_app(settings=None, *, transport=None):
                 initialize(engine, config)
                 async with httpx.AsyncClient(transport=transport, timeout=30) as client:
                     app.state.settings = config
+                    app.state.bills = Bills(config, reload_env=settings is None)
                     app.state.engine = engine
                     app.state.client = client
                     scheduler = Scheduler(engine, config, client)
@@ -103,6 +105,7 @@ def create_app(settings=None, *, transport=None):
     api = APIRouter(prefix="/api/v1", dependencies=[Depends(auth.browser_session)])
     for module in (auth, photos, templates, jobs, works, admin):
         api.include_router(module.router)
+    api.include_router(billing_router)
     app.include_router(api)
 
     frontend = ROOT / "frontend"

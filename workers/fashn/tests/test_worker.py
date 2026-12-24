@@ -112,7 +112,7 @@ class TestWorker:
             assert image.format == "PNG"
         self.runner.assert_called_once_with(
             person_path=self.data / "person.png", garment_path=self.data / "garment.png",
-            output_path=output, **OPTIONS)
+            output_path=output, progress=ANY, **OPTIONS)
 
     async def test_failure_is_visible(self):
         self.runner.side_effect = RuntimeError("mock CUDA failure")
@@ -125,6 +125,7 @@ class TestWorker:
         entered, release = Event(), Event()
 
         def block(**kwargs):
+            kwargs["progress"](7)
             entered.set()
             assert release.wait(3)
             return self.tryon(**kwargs)
@@ -134,13 +135,15 @@ class TestWorker:
         assert await anyio.to_thread.run_sync(entered.wait, 3)
         second = await self.submit(attempt_id="two", output_rel_dir="jobs/job/two")
         assert (await self.api(first))["status"] == "running"
+        assert (await self.api(first))["sample_step"] == 7
         queued = await self.api(second)
         assert queued["status"] == "queued" and queued["elapsed_seconds"] is None
         self.runner.assert_called_once()
         assert (await self.api(HEALTH))["busy"]
         release.set()
         for path in (first, second):
-            assert (await self.terminal(path))["status"] == "succeeded"
+            state = await self.terminal(path)
+            assert state["status"] == "succeeded" and state["sample_step"] == 7
 
     async def test_health_cache_and_missing_execution(self, monkeypatch):
         health = {"status": "ok", "model_loaded": False, "device": "cuda", "busy": False}

@@ -101,3 +101,28 @@ data/              本地数据与运行产物，不入库
 - FASHN 主模型的 Apache-2.0 不覆盖 Human Parser 继承的 NVIDIA SegFormer **非商业研究 / 评估限制**。
 - 云写真使用阿里云百炼商业托管 API，按实际调用计费，并在提交前取得图片外发授权。
 - 内置参考素材来自 Pexels，作者、来源与许可记录于 [素材清单](assets/manifest.json)；素材不代表人物为本项目背书。
+
+
+## Windows 本机演示版
+
+已配置好模型、Python 虚拟环境和根目录 .env 后，双击 Start-JingJian.cmd。浏览器会打开 http://127.0.0.1:8767/ 。请将这个地址加入 ALLOWED_ORIGINS。演示版使用 data/test-runtime/backend-venv 或 backend/.venv 以及 workers/fashn/.venv，试穿服务使用本机 8002 端口。重复启动会复用已启动的服务。启动日志位于 data/launcher-logs。与默认 8000 端口的脚本分开使用，避免同时启动两个调度器。
+
+如需登录 Windows 后自动运行，双击 Login-Startup.cmd，按提示输入 Y。再次运行并确认可关闭。登录自启仅在当前用户下生效，不自动弹出浏览器。
+
+点击右上角账号可编辑昵称、头像和密码，查看个人和全站今日 API 估算。预算按 UTC 日切换，计入已预留的费用，实际扣款请核对服务商账单。更换人像或修改写真参数后需重新授权。管理员可在个人中心查看服务状态、切换写真、管理账号和模板、取消尚未开始的任务。
+
+点击单张照片或成片可删除。删除只移除当前库中的条目，仍被任务等引用的文件会保留。对比功能要求原照片仍在本人照片库内。试穿步数来自本地模型回调，页面轮询可能跳步，其他任务只显示可确认的阶段。
+
+backend/tests/fixtures/glasses.jpg 是 AI 生成的虚构戴眼镜人物，用于离线人像回归测试。
+
+
+## 百炼账单与预算
+
+个人中心每 5 秒刷新可见页面，切回标签页时立即刷新。点击「消费明细与趋势」查看近 7 天的每日合计与分页明细。个人预估按当前用户的任务计算。站内预算按任务提交时刻归属北京时间自然日，00:00 自动切换，预留和已结算预估都会占用当天额度。跨日完成的任务仍计入提交日。
+
+管理员可查看绑定阿里云账号的百炼日账单。请在 RAM 为专用身份仅授权 bssapi:DescribeInstanceBill，在根目录 .env 填入 ALIBABA_CLOUD_ACCESS_KEY_ID 和 ALIBABA_CLOUD_ACCESS_KEY_SECRET。如使用 STS 临时凭据还需 ALIBABA_CLOUD_SECURITY_TOKEN。使用 Start-JingJian.cmd 启动时，保存后在管理员账单页自动重读配置。不要将密钥发到聊天、前端或提交到 Git。DASHSCOPE_API_KEY 只用于调用模型。
+
+官方数据为中国站人民币账单中按日汇总的应付金额 PretaxAmount，含同一账号下其他应用，不能归到某一个站内用户，也不等于已支付现金。接口按日翻页，默认从返回数据中匹配百炼产品名称或代码，其他产品行不展示。可将 BSS_PRODUCT_CODE 设为费用中心对应的精确产品代码，缩小查询范围。未匹配到记录显示暂无数据。官方出账通常延迟 2–10 分钟，最终以费用中心为准。今日查询短暂缓存，昨日缓存 5 分钟，更早日期缓存 1 小时，失败后等待 30 秒重试。
+
+- [阿里云账单查询与成本管理](https://help.aliyun.com/zh/model-studio/bill-query-and-cost-management)
+- [DescribeInstanceBill 接口与 RAM 权限](https://help.aliyun.com/zh/user-center/developer-reference/api-bssopenapi-2017-12-14-describeinstancebill/)

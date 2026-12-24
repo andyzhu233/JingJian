@@ -1,7 +1,8 @@
+from sqlalchemy import select
 from fastapi import APIRouter, Depends, Request
 
 from ..db import paginate, write
-from ..models import photos, uuid, works
+from ..models import job_inputs, photos, uuid, works
 from ..storage import library_query, owned, read_file, release_files, unlink_files
 from . import Page, PageSize
 from .auth import user_id
@@ -38,3 +39,14 @@ def remove(work_id: str, request: Request, uid: str = Depends(user_id)):
         conn.execute(works.delete().where(works.c.id == work_id))
         paths = release_files(conn, [item["file_id"]])
     unlink_files(request.app.state.settings.data, paths)
+
+
+@router.get("/{work_id}/source")
+def source(work_id: str, request: Request, uid: str = Depends(user_id)):
+    with request.app.state.engine.connect() as conn:
+        work = owned(conn, works, uid, work_id)
+        pid = conn.scalar(select(photos.c.id).join(
+            job_inputs, job_inputs.c.file_id == photos.c.file_id
+        ).where(photos.c.user_id == uid, job_inputs.c.job_id == work["job_id"],
+                job_inputs.c.role == "person").order_by(job_inputs.c.position).limit(1))
+        return {"photo_id": pid}

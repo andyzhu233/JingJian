@@ -1,6 +1,6 @@
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -37,6 +37,10 @@ class Settings:
     secure_cookie: bool
     mock_types: frozenset[str]
     poll_seconds: float = 2.0
+    billing_id: str = field(default="", repr=False)
+    billing_secret: str = field(default="", repr=False)
+    billing_token: str = field(default="", repr=False)
+    billing_product: str = ""
 
     @classmethod
     def load(cls):
@@ -65,6 +69,10 @@ class Settings:
             get("ADMIN_INIT_PASSWORD", ""),
             get("COOKIE_SECURE", "0") == "1",
             frozenset(filter(None, get("MOCK_JOB_TYPES", "").split(","))),
+            billing_id=get("ALIBABA_CLOUD_ACCESS_KEY_ID", "").strip(),
+            billing_secret=get("ALIBABA_CLOUD_ACCESS_KEY_SECRET", "").strip(),
+            billing_token=get("ALIBABA_CLOUD_SECURITY_TOKEN", "").strip(),
+            billing_product=get("BSS_PRODUCT_CODE", "").strip(),
         )
 
     def portrait_enabled(self):

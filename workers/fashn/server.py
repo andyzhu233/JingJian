@@ -73,7 +73,12 @@ def create_app(run_tryon=adapter.run_tryon) -> FastAPI:
         try:
             output_dir.mkdir(parents=True, exist_ok=True)
             output = output_dir / "result.png"
+            def report(count):
+                with state_lock:
+                    executions[execution_id]["sample_step"] = count
+
             metadata = run_tryon(
+                progress=report,
                 person_path=person,
                 garment_path=garment,
                 output_path=output,
@@ -89,6 +94,9 @@ def create_app(run_tryon=adapter.run_tryon) -> FastAPI:
                 "error": None,
                 "elapsed_seconds": perf_counter() - started,
             }
+            with state_lock:
+                if "sample_step" in executions[execution_id]:
+                    completed["sample_step"] = executions[execution_id]["sample_step"]
             done = {
                 **completed,
                 "job_id": body.job_id,

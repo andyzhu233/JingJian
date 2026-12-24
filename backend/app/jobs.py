@@ -338,6 +338,9 @@ class Scheduler:
                 )
                 response.raise_for_status()
                 result = response.json()
+            completed = result.get("sample_step")
+            if isinstance(completed, int) and (job.get("sample_step") or 0) < completed <= job["params"]["num_timesteps"]:
+                self.update(job, sample_step=completed)
             if result["status"] == "succeeded":
                 path = (self.settings.data / result["output_rel_path"]).resolve()
                 path.relative_to(directory.resolve())

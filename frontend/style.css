@@ -225,3 +225,57 @@ dialog.profile{width:min(470px,94vw);border:0;padding:0;--gutter:28px}
  .stats{margin-bottom:20px}
  .recent{gap:7px;margin-bottom:20px}
 }
+
+/* 个人中心、管理面板与制作反馈 */
+.actions,.admin-line{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.actions{justify-content:center;margin:16px 0;color:var(--teal)}
+.actions button:not(.primary,.outline),#panel>button{background:var(--wash);padding:9px 16px;border-radius:24px}
+.actions button.remove{color:#a13239;background:#fff0ef}
+.usage,.admin-line{white-space:pre-line;overflow-wrap:anywhere;line-height:1.8}
+.usage{background:var(--wash);border-radius:16px;color:#245954;padding:13px 16px;font-size:.86rem}
+.admin-line{justify-content:space-between;padding:14px 0;border-bottom:1px solid #deebe7}
+.admin-line .outline{min-height:36px}
+#panel>button{margin:12px 10px 0 0}
+#personal,#security{display:grid;gap:14px;min-width:0}
+#security{margin-top:24px;padding-top:20px;border-top:1px solid #deebe7}
+#personal input[type=file]{max-width:100%;min-width:0}
+.comparison{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;text-align:center;margin-bottom:20px}
+.comparison img{display:block;width:100%;height:min(55vh,65vw);background:var(--wash);object-fit:contain;margin-top:10px;border-radius:14px}
+#phase,#cost{color:var(--teal);font-variant-numeric:tabular-nums}
+.job-progress.measured::before{animation:none;transform:none;background:var(--teal);width:var(--sample)}
+@media(prefers-reduced-motion:no-preference){.job-progress.measured::before{transition:width .5s ease-out}}
+@media(max-width:540px){.record{gap:6px;flex-wrap:wrap}.record small{order:3;width:100%}}
+
+/* 账单 */
+#official,#billing{display:block;border-top:1px solid #c9e2db;margin-top:9px;padding-top:9px}
+#billing{font-weight:700;color:var(--teal);width:100%;text-align:left}
+#ledger{margin:18px 0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.bill-heading,.bill-line{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.bill-heading{margin:18px 0 6px;font-weight:650}
+.bill-heading strong{color:var(--teal);font-size:1.24rem}
+.bill-tip,.bill-line small,#ledger small{display:block;color:var(--muted);line-height:1.65;font-weight:400}
+.bill-chart{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;padding-top:14px}
+.bill-chart button{display:grid;gap:6px;grid-template-rows:110px auto;justify-items:center;color:var(--muted);font-size:clamp(10px,2.9vw,13px);border-radius:10px;padding:8px 0}
+.bill-chart button[aria-pressed=true],.bill-chart button:hover{background:var(--wash);color:var(--teal)}
+.bill-chart span{width:min(24px,65%);background:#f1f6f5;border-radius:6px;display:flex;align-items:flex-end;height:100%}
+.bill-chart i{display:block;width:100%;min-height:3px;background:linear-gradient(#43b7a5,var(--teal));border-radius:6px}
+.bill-chart i.absent{background:repeating-linear-gradient(90deg,#96aba9 0 3px,transparent 3px 6px)}
+.bill-chart i.refund{background:#b96445}
+.bill-day{text-align:center;color:var(--teal);margin-top:10px;font-size:.9rem}
+.bill-line{padding:11px 0;border-top:1px solid #e1edea}
+.bill-line b{white-space:nowrap}
+
+.wardrobe{margin-bottom:16px}
+.wardrobe-title{display:flex;align-items:center;justify-content:space-between;font-weight:600;margin-bottom:12px}
+.wardrobe-title small,.outfit-zoom{font-weight:400;font-size:.82rem;color:var(--teal)}
+.garments{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.garments button{position:relative;display:grid;grid-template-columns:minmax(0,1fr);gap:7px;padding:7px 3px 8px;border:1px solid var(--line);border-radius:12px;background:white;justify-items:center;align-content:start}
+.garments img,.garments svg{width:90%;height:auto;aspect-ratio:1;object-fit:contain;mix-blend-mode:multiply}
+.garments svg{padding:23%;color:var(--teal)}
+.garments span{font-size:clamp(11px,1vw,13px);line-height:1.35}
+.garments button:hover,.garments button[aria-pressed=true]{border-color:var(--teal);background:#f0faf7;color:var(--teal)}
+.garments button[aria-pressed=true]{box-shadow:inset 0 0 0 1px var(--teal)}
+.garments button[aria-pressed=true]::after{content:'✓';position:absolute;right:4px;top:4px;color:white;background:var(--teal);border-radius:50%;font-size:11px;line-height:18px;width:18px}
+.garments button:last-child{border-style:dashed}
+.outfit-zoom{margin-top:10px}
+@media(max-width:415px){.garments{grid-template-columns:repeat(3,minmax(0,1fr))}}
