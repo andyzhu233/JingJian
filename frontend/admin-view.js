@@ -31,7 +31,7 @@ export function time(iso,kind='stamp'){
  if(kind==='clock')return hour+':'+pad(d.getSeconds())
  return (kind==='full'?d.getFullYear()+'-':'')+date+' '+hour
 }
-export const actions={'admin.login':'管理员登录','account.status':'账号禁用与解禁','template.create':'新建模板','template.update':'编辑模板','template.restore':'恢复模板','template.availability':'模板上下架','cleanup.run':'手动清理','tryon.switch':'虚拟试穿接单','portrait.switch':'AI 写真接单'}
+export const actions={'admin.login':'管理员登录','job.cancel':'取消排队','account.status':'账号禁用与解禁','template.create':'新建模板','template.update':'编辑模板','template.restore':'恢复模板','template.availability':'模板上下架','cleanup.run':'手动清理','tryon.switch':'虚拟试穿接单','portrait.switch':'AI 写真接单'}
 export const outcomes={succeeded:'成功',failed:'失败',pending:'处理中',unknown:'待核实',running:'执行中',partial:'部分失败',interrupted:'已中断'}
 export const sources={startup:'启动检查',scheduled:'定时清理',manual:'手动清理'}
 export function badge(label,tone='muted'){

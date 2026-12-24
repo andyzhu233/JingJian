@@ -1,4 +1,6 @@
-import {createAdmin} from './admin.js'
+import {createAdmin,pages} from './admin.js'
+import {createTemplateManager} from './template-manager.js'
+import {size,time} from './admin-view.js'
 const $=s=>document.querySelector(s), dialog=$('dialog'), body=$('#body'), form=$('#editor')
 const modes={id_photo:'智能证件照',virtual_tryon:'虚拟试穿',portrait:'AI 写真'}
 const names={standard:'标准证件照',transparent:'透明底 PNG',print_layout:'六寸排版',portrait:'AI 写真',tryon:'虚拟试穿',mock_preview:'模拟预览'}
@@ -67,12 +69,15 @@ function track(id,delay=2000){
   if(tracking.get(id)!==entry)return
   const open=dialog.open && $('dialog .job-progress')?.dataset.job===id
   if(busy(job)){
-   if(open)$('#title').textContent=modes[job.type]+' · '+states[job.status]
-   entry.timer=setTimeout(check,Date.now()-entry.start<30000?2000:5000)
+   if(open)updateProgress(job)
+   const row=document.getElementById('stage-'+id)
+   if(row)row.textContent=phase(job)
+   entry.timer=setTimeout(check,open&&job.type==='virtual_tryon'?1200:Date.now()-entry.start<30000?2000:5000)
    return
   }
   tracking.delete(id)
   remember()
+  if(job.type==='portrait')refreshBudget()
   if(open)progress(job)
   if(dialog.open && dialog.classList.contains('profile'))loadProfile()
   if(job.status==='succeeded' && (!open || document.hidden)){
@@ -124,11 +129,23 @@ async function api(path,data,key,method=data?'POST':'GET'){
 const sessionEvents=typeof BroadcastChannel==='function'?new BroadcastChannel('jingjian.session'):null
 let sessionRevision=0
 const admin=createAdmin({
- root:$('#adminPanel'), api, dialog, show, note, esc, login,
- changed:async()=>{
-  sessionEvents?.postMessage('services')
-  await refreshServices()
- }
+ root:$('#adminPanel'), api, dialog, show, note, esc, login, openPanel:adminPanel
+})
+async function servicesChanged(){
+ sessionEvents?.postMessage('services')
+ await refreshServices()
+ if(route==='admin')await admin.refresh()
+}
+async function catalogSaved(message){
+ const owner=session.user
+ await servicesChanged()
+ if(session.user!==owner||!dialog.open)return
+ await adminPanel('templates')
+ if(message&&dialog.open&&$('#panel'))note(message)
+}
+const catalog=createTemplateManager({
+ api,dialog,show,note,esc,pages,time,active:()=>session.user?.is_admin,
+ back:()=>adminPanel('templates'),saved:catalogSaved
 })
 async function catalogData(){
  const data=await api('templates?page_size=100')
@@ -138,16 +155,32 @@ async function catalogData(){
  }
  return data
 }
-async function refreshServices(){
+let catalogRequest=0,editingSettings=false
+form.addEventListener('input',()=>{editingSettings=true})
+form.addEventListener('click',e=>{
+ if(e.target.closest('[data-outfit],[data-color]'))editingSettings=true
+})
+async function refreshServices(force=false){
  const owner=session.user
  if(!owner)return
+ const ticket=++catalogRequest
  const data=await catalogData()
- if(owner!==session.user)return
+ if(owner!==session.user||ticket!==catalogRequest)return
  const changed=JSON.stringify(templates)!==JSON.stringify(data.items)
- templates=data.items
+ const studio=Object.hasOwn(modes,route)
+ const serviceChanged=studio&&JSON.stringify(caps[route])!==JSON.stringify(data.capabilities[route])
  caps=data.capabilities
- if(changed&&route!=='admin')render()
- else if(Object.hasOwn(modes,route))showService(caps[route])
+ // Keep the selected version and typed values together. The server checks that
+ // version again at submission, including when a different user has edited it.
+ if(studio&&!force&&(editingSettings||submitting)&&(changed||serviceChanged)){
+  showService(caps[route])
+  syncSubmit()
+  if(changed)note('模板有更新，已保留当前设置。重新进入创作台可查看新版。')
+  return
+ }
+ templates=data.items
+ if((changed||serviceChanged)&&route!=='admin')render()
+ else if(studio){showService(caps[route]);syncSubmit()}
 }
 sessionEvents?.addEventListener('message',event=>{
  if(event.data==='services'){
@@ -163,12 +196,13 @@ async function restore(next){
  resetTracking()
  admin.clear()
  session={}
- pending=null
- selectPhoto(null)
+ pending=budget=null
+ version++;budgetVersion++;uploading=submitting=false
  dialog.close()
  body.replaceChildren()
  $('#items').replaceChildren()
  $('#settings').replaceChildren()
+ selectPhoto(null)
  $('#toast').hidden=true
  $('#account').classList.remove('signed-in')
  $('#account').textContent='登录 / 注册'
@@ -179,7 +213,7 @@ async function restore(next){
  session=restored
  if(next)sessionEvents?.postMessage('changed')
  $('#account').classList.toggle('signed-in',!!session.user)
- $('#account').innerHTML=session.user?avatar(session.user)+`<span>${esc(session.user.username)}</span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>`:'登录 / 注册'
+ $('#account').innerHTML=session.user?avatar(session.user)+`<span>${esc(session.user.nickname||session.user.username)}</span><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>`:'登录 / 注册'
  if(session.user){
    const data=await catalogData()
    if(current!==sessionRevision)return
@@ -252,7 +286,8 @@ function login(register=false){
  }
 }
 function avatar(user){
- const initial=Array.from(user.username)[0].toUpperCase()
+ if(user.avatar)return `<img class="avatar" alt="" src="${esc(user.avatar)}">`
+ const initial=Array.from(user.nickname||user.username)[0].toUpperCase()
  return `<b class="avatar" aria-hidden="true">${esc(initial)}</b>`
 }
 const profileStats=[['photos','照片库'],['works','作品库'],['jobs','制作记录']]
@@ -261,18 +296,20 @@ function openProfile(){
  if(!user)return login()
  show('个人中心',`
   <div class="profile-cover">
-   <div class="profile-name">${avatar(user)}<div><strong>${esc(user.username)}</strong>
+   <div class="profile-name">${avatar(user)}<div><strong>${esc(user.nickname||user.username)}</strong>
     <small><svg><use href="#camera"/></svg>${user.is_admin?'管理员':'镜间用户'}</small></div></div>
   </div>
   <div class="profile-content">
    <div class="stats">${profileStats.map(([key,name])=>`<a href="#${key}"><b data-total="${key}">—</b>${name}</a>`).join('')}</div>
+   <div class="actions"><button id="profileEdit">编辑资料与密码</button>${user.is_admin?'<button id="manage">管理员后台</button>':''}</div>
+   <section class="usage"><div id="usage">正在读取今日用量…</div>${user.is_admin?'<div id="official">正在同步百炼账单…</div>':''}<button id="billing">消费明细与趋势 →</button></section>
    <div class="recent-title"><strong>最近作品</strong><a href="#works">查看全部</a></div>
    <div class="recent" aria-live="polite"><small>正在加载作品…</small></div>
    <div class="profile-tools">
     <a class="primary" href="#id_photo"><svg><use href="#magic"/></svg>开始创作</a>
     <a class="outline" href="#styles"><svg><use href="#picture"/></svg>浏览风格</a>
    </div>
-   ${user.is_admin?'<a id="adminEntry" href="#admin"><svg><use href="#camera"/></svg>管理后台<svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></a>':''}
+
    <div class="profile-footer">
     <button id="profile-help"><svg><use href="#help"/></svg>使用指南</button>
     <button id="logout"><svg viewBox="0 0 24 24"><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5M9 12h12m-4-4 4 4-4 4"/></svg>退出登录</button>
@@ -280,6 +317,10 @@ function openProfile(){
   </div>`)
  dialog.classList.add('profile')
  body.querySelectorAll('a').forEach(a=>a.onclick=()=>dialog.close())
+ $('#profileEdit').onclick=editProfile
+ if(user.is_admin)$('#manage').onclick=()=>adminPanel()
+ $('#billing').onclick=()=>billingView()
+ pollBilling()
  $('#profile-help').onclick=()=>$('#guide').click()
  $('#logout').onclick=async e=>{
   const btn=e.currentTarget
@@ -296,6 +337,132 @@ function openProfile(){
 }
 $('#account').onclick=openProfile
 
+function editProfile(){
+ const owner=session.user
+ show('编辑个人资料',`
+ <form id="personal">
+ <label>昵称<input name="nickname" maxlength="32" value="${esc(owner.nickname||'')}" placeholder="${esc(owner.username)}"></label>
+ <label>新头像 · 5 MB 以内<input type="file" name="file" accept="image/png,image/jpeg,image/webp"></label>
+ ${owner.avatar?'<label><input type="checkbox" name="clear">恢复默认头像</label>':''}
+ <button class="primary">保存资料</button></form>
+ <form id="security"><strong>修改密码</strong>
+ <label>当前密码<input type="password" name="current" required maxlength="256" autocomplete="current-password"></label>
+ <label>新密码<input type="password" name="replacement" required minlength="8" maxlength="256" placeholder="至少 8 位" autocomplete="new-password"></label>
+ <button class="outline">更新密码并退出其他设备</button></form>`)
+ for(const form of body.querySelectorAll('form'))form.onsubmit=async e=>{
+  e.preventDefault()
+  const fields=new FormData(form),button=form.querySelector('button')
+  button.disabled=true
+  try{
+   if(form.id==='security'){
+    const next=await api('auth/password',Object.fromEntries(fields))
+    if(session.user!==owner)return
+    session.csrf_token=next.csrf_token
+   }else{
+    const file=fields.get('file')
+    if(file.size){
+     if(fields.has('clear'))return note('请选择上传新头像或恢复默认头像其中一项')
+     const upload=new FormData()
+     upload.append('file',file)
+     Object.assign(owner,await api('auth/avatar',upload))
+     if(session.user!==owner)return
+    }
+    Object.assign(owner,await api('auth/profile',{nickname:fields.get('nickname'),clear_avatar:fields.has('clear')},null,'PATCH'))
+    if(session.user!==owner)return
+    $('#account .avatar').outerHTML=avatar(owner)
+    $('#account span').textContent=owner.nickname||owner.username
+   }
+   if(form.isConnected&&dialog.open){dialog.close();note(form.id==='security'?'密码已更新':'个人资料已保存')}
+  }finally{button.disabled=false}
+ }
+}
+async function adminPanel(tab='health',page=1,q=''){
+ if(!session.user?.is_admin)return
+ const labels={health:'系统状态',users:'用户',templates:'模板',jobs:'任务'}
+ show('管理员后台',`<div class="actions">${Object.entries(labels).map(([k,v])=>`<button data-tab="${k}" class="${tab===k?'primary':'outline'}">${v}</button>`).join('')}<button id="adminData" class="outline">数据与清理</button></div><div id="panel">正在加载…</div>`,true)
+ $('#adminData').onclick=()=>{
+  dialog.close()
+  if(location.hash==='#admin')admin.refresh()
+  else location.hash='admin'
+ }
+ const panel=$('#panel')
+ body.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>adminPanel(b.dataset.tab))
+ const params=new URLSearchParams({page,page_size:20})
+ if(tab==='users'&&q)params.set('q',q)
+ if(tab==='templates')params.set('include_unavailable','true')
+ const data=await api((tab==='templates'?'templates':'admin/'+tab)+'?'+params)
+ if(!panel.isConnected||!dialog.open)return
+ panel.replaceChildren()
+ if(tab==='users'){
+  panel.innerHTML=`<form id="mgrFind"><input aria-label="搜索账号或昵称" maxlength="80" type="search" placeholder="输入账号或昵称" value="${esc(q)}"><button class="outline">搜索</button></form>`
+  $('#mgrFind').onsubmit=e=>{e.preventDefault();adminPanel(tab,1,$('#mgrFind input').value.trim())}
+ }
+ if(tab==='templates'){
+  panel.innerHTML='<div class="actions"><button id="newTemplate">新建模板</button></div>'
+  $('#newTemplate').onclick=()=>catalog.editor()
+ }
+ function row(label,action,path,payload,method){
+  const line=document.createElement('div')
+  line.className='admin-line'
+  const text=document.createElement('span')
+  text.textContent=label
+  line.append(text)
+  panel.append(line)
+  if(!action)return line
+  const b=document.createElement('button')
+  b.className='outline'
+  b.textContent=action
+  line.append(b)
+  b.onclick=async()=>{
+   if(tab==='users'){
+    const reason=prompt(`${action} · ${label}\n${payload.enabled?'启用后须重新登录。':'将注销所有会话，保留其照片。'}\n请填写操作原因（1–160 字，请勿填写敏感信息）`)
+    if(reason===null)return
+    if(!reason.trim()||reason.trim().length>160)return note('请填写 1–160 字的操作原因')
+    payload.reason=reason.trim()
+   }else if(!confirm(`确定${action}？\n${label}`))return
+   b.disabled=true
+   try{
+    await api(path,payload,null,method)
+    if(tab==='templates'||tab==='health')await servicesChanged()
+    else if(route==='admin')await admin.refresh()
+    if(panel.isConnected&&dialog.open)await adminPanel(tab,page,q)
+   }finally{b.disabled=false}
+  }
+  return line
+ }
+ if(tab==='health'){
+  const {backend,sqlite,gpu_worker:gpu,portrait:p,tryon}=data
+  row(`任务调度 · ${backend.scheduler_running?'运行中':'已停止'}`)
+  row(`数据库 · ${sqlite.status==='ok'?'正常':'连接失败'}`)
+  const gpuState=tryon.mock?'模拟模式':gpu.status!=='ok'?'离线':gpu.busy?'忙碌':gpu.model_loaded?'已加载':'待机'
+  const cloudState=p.mock?'模拟模式':!p.configured?'未配置':!p.budget_ready?'未设预算':'已配置'
+  row(`试穿服务 · ${gpuState} · ${tryon.enabled?'允许接单':'暂停接单'}`,tryon.enabled?'关闭试穿':'开启试穿','admin/tryon-switch',{enabled:!tryon.enabled},'PUT')
+  row(`${p.model} · ${cloudState} · ${p.enabled?'允许接单':'暂停接单'}`,p.enabled?'关闭写真':'开启写真','admin/portrait-switch',{enabled:!p.enabled},'PUT')
+  return
+ }
+ for(const item of data.items){
+  const id=encodeURIComponent(item.id)
+  if(tab==='users')row(`${item.username} ${item.nickname||''} · ${item.is_admin?'管理员':item.disabled?'已停用':'正常'}\n照片 ${item.photos} · 作品 ${item.works} · 任务 ${item.jobs} · ${size(item.storage_bytes)}`,item.is_admin?'':item.disabled?'启用账号':'停用账号',`admin/users/${id}/enabled`,{enabled:item.disabled},'PUT')
+  if(tab==='templates'){
+   const line=row(`${item.name} · v${item.version} · ${item.available?'已上架':'已下架'}`,item.available?'下架':'上架',`admin/templates/${id}/availability`,{available:!item.available,expected_version:item.version},'PATCH')
+   for(const [label,open] of [['编辑',catalog.editor],['历史',catalog.history]]){
+    const button=document.createElement('button')
+    button.className='outline'
+    button.textContent=label
+    button.onclick=()=>open(item)
+    line.append(button)
+   }
+  }
+  if(tab==='jobs')row(`${item.username} · ${modes[item.type]} · ${phase(item)}\n${new Date(item.created_at).toLocaleString()}`,item.status==='queued'?'取消排队':'',`admin/jobs/${id}/cancel`,{},'POST')
+ }
+ if(!data.total)panel.append('暂无记录')
+ for(const n of [page-1,page+1])if(n>0&&(n-1)*20<data.total){
+  const b=document.createElement('button')
+  b.textContent=n<page?'上一页':'下一页'
+  b.onclick=()=>adminPanel(tab,n,q)
+  panel.append(b)
+ }
+}
 async function loadProfile(){
  const recent=$('.recent')
  const owner=session.user
@@ -358,7 +525,14 @@ function render(){
   }
  }
 }
-window.onhashchange=()=>{dialog.close();render();window.scrollTo(0,0)}
+window.onhashchange=()=>{
+ dialog.close()
+ render()
+ window.scrollTo(0,0)
+ if(Object.hasOwn(modes,route)||route==='styles'){
+  refreshServices().catch(()=>note('暂时无法更新模板，请稍后刷新'))
+ }
+}
 function showService(cap){
  $('#toolTitle').textContent=modes[route]
  const unavailable={
@@ -373,11 +547,13 @@ function showService(cap){
  $('#submit span').textContent=$('#submit').disabled?'暂不可用':cap?.mock?'运行模拟预览':'开始制作'
 }
 function setup(){
+ editingSettings=false
  const cap=caps[route]
  showService(cap)
  if(route==='id_photo')idOptions()
  else templateOptions(cap)
  selectPhoto(person)
+ if($('#cost'))refreshBudget()
 }
 function idOptions(){
  const colors={'蓝底':'#438edb','白底':'#ffffff','红底':'#ce3437','浅蓝':'#a4d6fa','浅灰':'#dedede'}
@@ -427,21 +603,47 @@ function templateOptions(cap){
  ${cap?.execution==='cloud'&&cap.available?'<p id="cost"></p><label><input id="consent" type="checkbox" required>同意将所选人像、参考图及描述发送至阿里云百炼（北京）生成写真，费用由配置的账号承担。</label>':''}`:
  `<div id="clothes"><label>服装图片<input type="file" id="garment" accept="image/png,image/jpeg,image/webp"></label><label>服装图类型<select id="category"><option value="flat-lay">平铺图</option><option value="model">模特着装图</option></select></label></div>`)
  const select=$('#template')
+ if(!portrait&&options.length){
+  const ref=$('.ref')
+  select.parentElement.hidden=true
+  ref.className='wardrobe'
+  ref.innerHTML=`<div class="wardrobe-title">选择上装<small>${options.length} 款可试穿</small></div>
+   <div class="garments" role="group" aria-label="选择上装">
+    ${options.map(t=>`<button type="button" data-outfit="${esc(t.id)}" title="${esc(t.name)}"><img src="${esc(t.preview_url)}" alt=""><span>${esc(t.name.split(' · ')[0])}</span></button>`).join('')}
+    <button type="button" data-outfit=""><svg aria-hidden="true"><use href="#upload"/></svg><span>自己上传</span></button>
+   </div>
+   <button type="button" class="outfit-zoom"></button>`
+  for(const btn of ref.querySelectorAll('[data-outfit]'))btn.onclick=()=>{
+   select.value=btn.dataset.outfit
+   update()
+  }
+  $('.outfit-zoom').onclick=()=>{
+   const t=options.find(x=>x.id===select.value)
+   if(t)show(t.name,`<img class="preview" src="${esc(t.preview_url)}" alt="${esc(t.name)}">`,true)
+  }
+  select.value=options.find(t=>t.name==='松绿棒球服')?.id||select.value
+ }
  if(portrait&&chosen){
   const prefix=chosen==='soft'?'柔光棚拍':styles[chosen]
   select.value=options.find(t=>t.id===chosen)?.id||options.find(t=>prefix&&t.name.startsWith(prefix))?.id||''
  }
  function update(){
   const t=options.find(x=>x.id===select.value)
-  $('.ref').innerHTML=t?.preview_url?`<img src="${esc(t.preview_url)}" alt="参考图"><small>模板参考图</small>`:''
+  if(portrait)$('.ref').innerHTML=t?.preview_url?`<img src="${esc(t.preview_url)}" alt="参考图"><small>模板参考图</small>`:''
   if(portrait){
    $('#prompt').required=!t
    $('#prompt').placeholder=t?'可选，补充画面细节':'请描述想要的场景、服饰与光线'
    if($('#cost')){
-    $('#cost').textContent='预计费用约 ¥'+((cap.input_microyuan*(t?.asset_file_id?2:1)+cap.output_microyuan*$('#count').value)/1e6).toFixed(4)
-    $('#consent').checked=false
+    resetConsent()
+    syncSubmit()
    }
   }else{
+   for(const b of document.querySelectorAll('[data-outfit]'))b.setAttribute('aria-pressed',b.dataset.outfit===select.value)
+   const zoom=$('.outfit-zoom')
+   if(zoom){
+    zoom.hidden=!t
+    zoom.textContent=t?'查看'+t.name.split(' · ')[0]+'大图 ↗':''
+   }
    $('#clothes').hidden=!!t
    $('#garment').required=!t
   }
@@ -451,12 +653,127 @@ function templateOptions(cap){
   update()
  }
  select.onchange=apply
- if(portrait)$('#count').oninput=update
+ if(portrait){$('#count').oninput=update;$('#prompt').oninput=resetConsent}
  apply()
 }
 
+let uploading=false,submitting=false,version=0,budgetVersion=0,budget
+const money=n=>'¥'+(n/1e6).toFixed(4)
+function resetConsent(){if($('#consent'))$('#consent').checked=false}
+async function refreshBudget(){
+ const ticket=++budgetVersion
+ let data
+ try{data=await api('jobs/budget')}catch{}
+ if(ticket!==budgetVersion)return
+ budget=data
+ syncSubmit()
+ if($('#usage'))$('#usage').textContent=data?
+  `今日 API 预估 · 个人 ${money(data.personal)}，预留 ${money(data.held)}\n全站已用 ${money(data.spent)}，预留 ${money(data.reserved)}\n剩余 ${money(data.remaining)} / ${money(data.daily)}（北京 00:00 重置）`:'暂时无法读取预算'
+}
+const billMoney=n=>n==null?'—':'¥'+(n/1e6).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:6})
+const chinaTime=iso=>new Date(iso).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})
+function billingView(official=session.user.is_admin,page=1){
+ show('消费明细与趋势',`<div class="actions">
+ <button id="myBills" class="${official?'outline':'primary'}">个人预估</button>
+ ${session.user.is_admin?`<button id="cloudBills" class="${official?'primary':'outline'}">百炼官方账单</button>`:''}
+ <button id="backProfile">返回个人中心</button></div>
+ <div class="usage" id="usage"></div>
+ <section id="ledger" data-source="${official?'official':'personal'}" data-page="${page}">正在同步…</section>
+ <small class="bill-tip">北京时间 · 每 5 秒刷新 · ${official?'账号下百炼已出账应付金额，含其他应用。出账通常延迟 2–10 分钟，可能更久。':'按任务提交日统计，趋势只含已结算预估，预留单独列示。'}</small>`,true)
+ $('#backProfile').onclick=openProfile
+ $('#myBills').onclick=()=>billingView(false)
+ if($('#cloudBills'))$('#cloudBills').onclick=()=>billingView(true)
+ pollBilling()
+}
+function renderBills(box,data,official){
+ if(data.status==='missing'){
+  box.textContent='尚未配置阿里云账单凭据，请在服务器 .env 配置只读 RAM AccessKey，保存后自动重试。'
+  return
+ }
+ if(!data.days?.length){box.textContent='账单配置读取失败，请检查 .env';return}
+ const today=data.days.at(-1)
+ const warning=data.status==='error'?'账单同步失败，请检查网络、凭据和权限。仅显示已有缓存，稍后重试。':''
+ const label=official?'百炼今日已出账应付':'个人今日预估'
+ const total=today.amount==null?(warning?'暂不可用':'暂无匹配账单'):billMoney(today.amount)
+ const sync=official&&today.synced?' · 同步于 '+chinaTime(today.synced):''
+ if(box.id==='official'){
+  box.textContent=`${label} ${total}${sync}${warning?' · '+warning:''}`
+  return
+ }
+ const max=Math.max(1,...data.days.map(d=>Math.abs(d.amount||0)))
+ const labels={reserved:'已预留',settled:'预估结算',released:'已释放',unknown:'待核对'}
+ const pages=Math.ceil(data.total/10)
+ const selected=box.querySelector('[data-selected]')?.dataset.selected||today.day
+ box.innerHTML=`<div class="bill-heading">${label}<strong>${total}</strong></div>
+ ${warning?`<p>${warning}</p>`:''}<small>近 7 天 · 点击柱形查看金额${sync}</small>
+ <div class="bill-chart">${data.days.map(d=>`<button data-day="${esc(d.day)}" title="${esc(d.day)} ${billMoney(d.amount)}">
+ <span><i class="${d.amount==null?'absent':d.amount<0?'refund':''}" style="height:${100*Math.abs(d.amount||0)/max}%"></i></span>
+ ${esc(d.day.slice(5).replace('-','/'))}</button>`).join('')}</div>
+ <div class="bill-day"></div>
+ <div class="bill-heading">近 7 天明细<small>共 ${data.total} 条</small></div>
+ ${data.items.map(item=>`<div class="bill-line"><div>${esc(item.model||'百炼')}
+ <small>${official?esc(item.day)+(item.usage!=null?' · '+esc(item.usage)+esc(item.unit||''):''):chinaTime(item.created_at)+' · '+esc(labels[item.state]||item.state)+' · '+esc(item.job_id.slice(0,8))}</small></div>
+ <b>${billMoney(item.held||item.amount)}</b></div>`).join('')||'<p>暂无可展示的记录</p>'}
+ ${pages>1?`<div class="row"><button id="billPrev" ${data.page<=1?'disabled':''}>上一页</button>${data.page} / ${pages}<button id="billNext" ${data.page>=pages?'disabled':''}>下一页</button></div>`:''}`
+ const select=day=>{
+  const result=box.querySelector('.bill-day')
+  result.dataset.selected=day.day
+  result.textContent=day.day+' · '+(day.amount==null?'暂无数据':billMoney(day.amount))
+  for(const b of box.querySelectorAll('[data-day]'))b.setAttribute('aria-pressed',b.dataset.day===day.day)
+ }
+ box.querySelectorAll('[data-day]').forEach((b,i)=>b.onclick=()=>select(data.days[i]))
+ select(data.days.find(d=>d.day===selected)||today)
+ if(pages>1){
+  $('#billPrev').onclick=()=>billingView(official,data.page-1)
+  $('#billNext').onclick=()=>billingView(official,data.page+1)
+ }
+}
+async function pollBilling(){
+ if(!session.user||document.hidden)return
+ if(!submitting&&((route==='portrait'&&$('#cost'))||(dialog.open&&$('#usage'))))refreshBudget()
+ if(!dialog.open)return
+ const box=$('#ledger')||$('#official')
+ if(!box||box.dataset.busy)return
+ const official=box.id==='official'||box.dataset.source==='official'
+ const path=official?'official?history='+(box.id==='ledger'):'personal?history=false'
+ box.dataset.busy='1'
+ try{
+  const data=await api('billing/'+path+'&page='+(box.dataset.page||1))
+  if(dialog.open&&box.isConnected)renderBills(box,data,official)
+ }catch{
+  if(box.isConnected)box.textContent='暂时无法同步消费明细，将自动重试。'
+ }finally{delete box.dataset.busy}
+}
+setInterval(pollBilling,5000)
+document.addEventListener('visibilitychange',pollBilling)
+function syncSubmit(){
+ const locked=uploading||submitting
+ for(const id of ['#choose','#replace','#pick'])$(id).disabled=locked
+ if(!Object.hasOwn(modes,route))return
+ const cap=caps[route]
+ let blocked=locked||!!session.user&&!cap?.available
+ if(route==='portrait'&&cap?.available&&cap.execution==='cloud'&&!$('#consent')){
+  blocked=true
+  $('#notice').hidden=false
+  $('#notice').textContent='写真服务已更新，请重新进入创作台核对费用与授权。'
+ }
+ if(route==='portrait'&&cap?.execution==='cloud'&&$('#cost')){
+  const t=templates.find(t=>t.id===$('#template').value)
+  const input=cap.input_microyuan*(t?.asset_file_id?2:1),price=cap.output_microyuan
+  const max=budget?Math.max(0,Math.min(6,Math.floor((Math.min(budget.per_job,budget.remaining)-input)/price))):0
+  const field=$('#count'),n=+field.value,ok=Number.isInteger(n)&&n>=1&&n<=max
+  field.max=max
+  field.setCustomValidity(ok?'':max?`请输入 1 至 ${max} 张`:'预算暂不可用')
+  $('#cost').textContent=budget?`${ok?'预计 '+money(input+price*n):'当前张数不可用'} · 单次上限 ${money(budget.per_job)} · 今日剩余 ${money(budget.remaining)} · 最多 ${max} 张`:'预算暂不可用，请刷新重试'
+  blocked||=!ok
+ }
+ $('#submit').disabled=blocked
+ $('#submit span').textContent=session.user&&!cap?.available?'暂不可用':uploading?'正在更换照片…':submitting?'正在提交…':cap?.mock?'运行模拟预览':'开始制作'
+}
 function selectPhoto(p){
  person=p
+ resetConsent()
+ syncSubmit()
  $('#drop').hidden=!!p
  $('#source').hidden=$('#replace').hidden=!p
  if(p)$('#source').src=url('photos',p.id)
@@ -470,15 +787,15 @@ async function upload(file){
 }
 async function choose(file){
  if(!session.user)return login()
- if(!file)return
- const id=session.user.id
- $('#replace').disabled=$('#choose').disabled=true
+ if(!file||uploading||submitting)return
+ const token=++version
+ uploading=true
+ selectPhoto(null)
  try{
   const photo=await upload(file)
-  if(session.user?.id===id)selectPhoto(photo)
- }catch(err){
-  if(session.user?.id===id)note(err.message)
- }finally{$('#replace').disabled=$('#choose').disabled=false}
+  if(token===version)selectPhoto(photo)
+ }catch(err){if(token===version)note(err.message)}
+ finally{if(token===version){uploading=false;syncSubmit()}}
 }
 $('#choose').onclick=$('#replace').onclick=()=>session.user?$('#file').click():login()
 $('#file').onchange=e=>{choose(e.target.files[0]);e.target.value=''}
@@ -490,10 +807,13 @@ canvas.ondrop=e=>{e.preventDefault();canvas.ondragleave();choose(e.dataTransfer.
 form.onsubmit=async e=>{
  e.preventDefault()
  if(!session.user)return login()
+ syncSubmit()
+ if($('#submit').disabled)return
  if(!person)return note('请先上传或选择人物照片')
  const owner=session.user
  const seq=rev,request={type:route,inputs:[{role:'person',photo_id:person.id}],params:{}}
- $('#submit').disabled=true
+ submitting=true
+ syncSubmit()
  try{
   if(route==='id_photo'){
    request.template_id=$('#idTemplate')?.value||null
@@ -504,7 +824,14 @@ form.onsubmit=async e=>{
     request.params.n=+$('#count').value
     const text=$('#prompt').value.trim()
     if(text)request.params.prompt=text
-    if($('#consent')?.checked)request.consent_version=caps.portrait.consent_version
+    if($('#consent')){
+     await refreshBudget()
+     if(owner!==session.user||seq!==rev||person?.id!==request.inputs[0].photo_id)return
+     if(!$('#consent').checked||request.params.n!==+$('#count').value||!$('#count').checkValidity()||
+        text!==$('#prompt').value.trim()||request.template_id!==($('#template').value||null))return note('请核对预算、照片和授权后重新提交')
+     request.consent_version=caps.portrait.consent_version
+     resetConsent()
+    }
    }else if(!request.template_id){
     request.params.garment_photo_type=$('#category').value
     const garment=await upload($('#garment').files[0])
@@ -525,14 +852,14 @@ form.onsubmit=async e=>{
   if(owner!==session.user||seq!==rev)return
   if(err.code==='TEMPLATE_CHANGED'||(err.status===404&&request.template_id)){
    pending=null
-   await refreshServices()
+   await refreshServices(true)
    note('照片或模板已变更，请重新选择后再提交。')
   }else if(err.status===404){
    pending=null
    if(person?.id===request.inputs[0].photo_id)selectPhoto(null)
    note('照片已到期或已删除，请重新选择。')
   }else note(err.message)
- }finally{if(seq===rev)$('#submit').disabled=!!session.user&&!caps[route]?.available}
+ }finally{if(owner===session.user){submitting=false;syncSubmit();if(request.consent_version)refreshBudget()}}
 }
 function expiry(p){
  if(!p.expires_at)return ''
@@ -551,19 +878,39 @@ function thumbnail(type,p){
  const name=mediaName(type,p)
  return `<div><button class="thumb" data-item="${p.id}"><img loading="lazy" src="${url(type,p.id)}" alt="${esc(name)}"></button><span class="caption">${esc(name)}</span>${p.width?`<small>${p.width} × ${p.height} px</small>`:''}${expiry(p)}</div>`
 }
+function phase(job){
+ if(!busy(job))return states[job.status]
+ if(job.step==='gpu_polling'&&job.sample_step){
+  const total=job.params?.num_timesteps||30
+  return job.sample_step>=total?`采样完成 ${total}/${total} · 正在输出`:`试穿生成 · 第 ${job.sample_step} / ${total} 步`
+ }
+ return ({queued:'等待处理',preparing:'准备素材',gpu_submitting:'提交至试穿模型',gpu_polling:'等待模型采样',submitting:'提交云端',polling:'云端生成中',downloading:'下载成片'})[job.step]||states[job.status]
+}
+function updateProgress(job){
+ $('#title').textContent=modes[job.type]+' · '+states[job.status]
+ $('#phase').textContent=phase(job)
+ if(job.sample_step){
+  const bar=$('.job-progress'),total=job.params?.num_timesteps||30
+  bar.classList.add('measured')
+  bar.style.setProperty('--sample',Math.min(100,job.sample_step*100/total)+'%')
+  bar.setAttribute('aria-valuemax',total)
+  bar.setAttribute('aria-valuenow',job.sample_step)
+ }
+}
 function progress(job){
  const waiting=busy(job)
  if(waiting)track(job.id)
  show(`${modes[job.type]} · ${states[job.status]}`,`
  ${job.template_version?`<small>本次制作使用的模板版本为 v${job.template_version}</small>`:''}
  ${job.mock?'<p class="hint">模拟任务，仅返回原图预览。</p>':''}
- ${waiting?`<p>可以关闭此弹窗，制作完成后会在站内提醒你。</p><div class="job-progress" role="progressbar" aria-labelledby="title" data-job="${esc(job.id)}"></div>`:''}
+ ${waiting?`<p>可以关闭此弹窗，制作完成后会在站内提醒你。</p><strong id="phase" aria-live="polite"></strong><div class="job-progress" role="progressbar" aria-labelledby="title" data-job="${esc(job.id)}"></div>`:''}
  ${job.error?`<p>${esc(job.error.message||job.error)}</p>`:''}
  ${job.status==='unknown'?'<p>请先核对云端受理情况，避免重复付费。</p>':''}
  ${job.warnings.filter(s=>!s.includes('Mock')).map(s=>`<p>${esc(s)}</p>`).join('')}
  <div class="picker">${job.works.map(w=>thumbnail('works',w)).join('')}</div>
  ${job.works.length?'<p>点击图片查看大图或下载。</p>':job.status==='succeeded'?'<p>本次作品已到期或已删除。</p>':''}
  <a href="#works" class="outline wide">查看作品库</a>`,true)
+ if(waiting)updateProgress(job)
  body.querySelector('a').onclick=()=>dialog.close()
  body.querySelectorAll('[data-item]').forEach((b,i)=>b.onclick=()=>detail('works',job.works[i],()=>progress(job)))
 }
@@ -573,10 +920,29 @@ function detail(type,p,back){
  ${back?`<button id="back">${back===openProfile?'返回个人中心':'返回结果'}</button>`:''}
  <a class="primary" href="${src}" download="${esc(name)}">下载</a>
  <button class="outline" id="again">${work?'另存到照片库':'用于创作'}</button></div>
- <div class="media-info">${expiry(p)||'<small>未设置到期时间</small>'}
- <button class="danger" id="remove">删除${work?'作品':'照片'}</button></div>`,true)
- $('#remove').onclick=()=>confirmRemoval(type,p,back)
+ ${expiry(p)}
+ <div class="actions">${work?'<button id="compare">原图与成片对比</button>':''}<button class="remove" id="remove">删除${work?'作品':'照片'}</button></div>`,true)
  if(back)$('#back').onclick=back
+ $('#remove').onclick=async e=>{
+  if(!confirm('确定从库中删除这张'+(work?'作品':'照片')+'？操作无法撤销，其他任务引用的文件会保留。'))return
+  const button=e.currentTarget
+  button.disabled=true
+  try{
+   await api(type+'/'+p.id,undefined,null,'DELETE')
+   if(!work&&person?.id===p.id)selectPhoto(null)
+   if(button.isConnected)dialog.close()
+   if(['jobs',type].includes(route))await list(route,libraryPage)
+   note('已从库中删除')
+  }finally{button.disabled=false}
+ }
+ if(work)$('#compare').onclick=async e=>{
+  const button=e.currentTarget
+  const original=await api(`works/${p.id}/source`)
+  if(!button.isConnected||!dialog.open)return
+  if(!original.photo_id)return note('原图已删除或已到期，无法对比')
+  show('原图与成片对比',`<div class="comparison"><div>原图<img src="${url('photos',original.photo_id)}" alt="原图"></div><div>成片<img src="${src}" alt="成片"></div></div><button class="outline wide" id="return">返回作品</button>`,true)
+  $('#return').onclick=()=>detail(type,p,back)
+ }
  $('#again').onclick=async e=>{
   if(!work){
    selectPhoto(p)
@@ -588,32 +954,6 @@ function detail(type,p,back){
   b.disabled=true
   try{await api('works/'+p.id+'/save-as-photo',{});b.textContent='已存入照片库'}
   catch(err){b.disabled=false;throw err}
- }
-}
-function confirmRemoval(type,p,back){
- const label=type==='works'?'作品':'照片'
- const keep=type==='works'?'已另存到照片库的副本会保留。':'已生成的作品会保留。'
- const owner=session.user
- show('删除这张'+label+'？',`<p>删除后无法恢复。${keep}</p>
-   <div class="row"><button class="outline" id="cancelRemove">取消</button>
-   <button class="primary" id="confirmRemove">确认删除</button></div>`)
- const cancel=$('#cancelRemove'),confirm=$('#confirmRemove')
- cancel.onclick=()=>{detail(type,p,back);$('#remove').focus()}
- cancel.focus()
- confirm.onclick=async()=>{
-   confirm.disabled=cancel.disabled=true
-   try{
-     await api(type+'/'+encodeURIComponent(p.id),undefined,undefined,'DELETE')
-   }catch(err){
-     if(err.status!==404){
-       confirm.disabled=cancel.disabled=false
-       throw err
-     }
-   }
-   if(owner!==session.user)return
-   if(type==='photos'&&person?.id===p.id){selectPhoto(null);pending=null}
-   if(confirm.isConnected&&dialog.open){dialog.close();note(label+'已移除')}
-   if(route===type)await list(type,libraryPage)
  }
 }
 let libraryPage=1,libraryRequest=0
@@ -632,13 +972,13 @@ async function list(type,page=1,pick=false){
   return
  }
  const pages=Math.ceil(data.total/12)
- if(page>pages)return list(type,pages,pick)
+ if(page>pages)return list(type,Math.max(1,pages),pick)
  target.innerHTML=`<div class="${type==='jobs'?'':'gallery'}">${data.items.map(p=>type==='jobs'?
- `<button class="record" data-item="${p.id}">${modes[p.type]}${p.mock?' · 模拟':''}<small>${new Date(p.created_at).toLocaleString()}</small>${states[p.status]}</button>`:thumbnail(type,p)).join('')}</div>
+ `<button class="record" data-item="${p.id}">${modes[p.type]}${p.mock?' · 模拟':''}<small>${new Date(p.created_at).toLocaleString()}</small><span id="stage-${p.id}">${phase(p)}</span></button>`:thumbnail(type,p)).join('')}</div>
  ${pages>1?`<div class="row pagination"><button id="prev" ${page===1?'disabled':''}>上一页</button>${page} / ${pages}<button id="next" ${page===pages?'disabled':''}>下一页</button></div>`:''}`
  target.querySelectorAll('[data-item]').forEach((b,i)=>b.onclick=async()=>{
   const item=data.items[i]
-  if(pick){selectPhoto(item);dialog.close()}
+  if(pick){if(!uploading&&!submitting)selectPhoto(item);dialog.close()}
   else if(type==='jobs')progress(await api('jobs/'+item.id))
   else detail(type,item)
  })

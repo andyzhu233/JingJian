@@ -17,6 +17,7 @@ Action = Literal[
     "tryon.switch",
     "cleanup.run",
     "account.status",
+    "job.cancel",
     "template.create",
     "template.update",
     "template.restore",
@@ -30,7 +31,7 @@ def install(conn):
     # SQLite cannot extend CHECK lists in place. The caller wraps the copy, validation
     # and index rebuild in one BEGIN IMMEDIATE transaction, including on old A04 DBs.
     old = conn.exec_driver_sql("SELECT sql FROM sqlite_master WHERE name='jj_audit'").scalar()
-    upgrade = old is not None and "'account.status'" not in old
+    upgrade = old is not None and "'job.cancel'" not in old
     if upgrade:
         conn.exec_driver_sql("ALTER TABLE jj_audit RENAME TO jj_audit_a04")
     conn.exec_driver_sql("""CREATE TABLE IF NOT EXISTS jj_audit(
@@ -38,7 +39,7 @@ def install(conn):
         actor_id TEXT NOT NULL, target_id TEXT,
         action TEXT NOT NULL CHECK(action IN (
             'admin.login','template.availability','portrait.switch','tryon.switch','cleanup.run',
-            'account.status','template.create','template.update','template.restore')),
+            'account.status','job.cancel','template.create','template.update','template.restore')),
         outcome TEXT NOT NULL CHECK(outcome IN ('succeeded','failed','pending','unknown')),
         created_at TEXT NOT NULL,
         before_value INTEGER CHECK(before_value IN (0,1)),
@@ -46,6 +47,10 @@ def install(conn):
         target_name TEXT, reason TEXT, revision INTEGER)""")
     if upgrade:
         fields = "id,actor_id,target_id,action,outcome,created_at,before_value,after_value"
+        old_fields = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(jj_audit_a04)")}
+        for extra in ("target_name", "reason", "revision"):
+            if extra in old_fields:
+                fields += "," + extra
         conn.exec_driver_sql(f"INSERT INTO jj_audit({fields}) SELECT {fields} FROM jj_audit_a04")
         if conn.exec_driver_sql(
             f"SELECT {fields} FROM jj_audit_a04 EXCEPT SELECT {fields} FROM jj_audit LIMIT 1"
@@ -98,6 +103,10 @@ def _record(
     return conn.exec_driver_sql(
         f"INSERT INTO jj_audit({fields}) VALUES ({marks})", values
     ).lastrowid
+
+
+def job_cancelled(conn, actor, jid):
+    _record(conn, actor, "job.cancel", target=jid)
 
 
 def admin_login(conn, actor, *, now=None):

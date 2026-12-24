@@ -6,10 +6,11 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from .. import accounts, audit, catalog, management
+from .. import accounts, audit, catalog, management, retention
 from ..config import ROOT, id_photo_ready
 from ..db import paginate, write
-from ..models import api_usage, jobs
+from ..models import api_usage, jobs, sessions, users, utc
+from ..storage import drop_inputs, release_files
 from . import Page, PageSize, not_found, problem
 from .auth import admin_id
 from .template_admin import router as template_admin_router
@@ -39,12 +40,6 @@ class CleanupRequest(BaseModel):
     confirm: Literal["expired-only"]
 
 
-class AccountStatus(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    enabled: StrictBool
-    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
-
-
 @router.get("/overview")
 def overview(request: Request):
     """汇总有效照片、文件占用、最近七天的真实制作量与清理状态。"""
@@ -68,26 +63,6 @@ def performance():
             "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
         },
     )
-
-
-@router.get("/users")
-def list_users(
-    request: Request,
-    q: str = Query("", max_length=80),
-    page: Page = 1,
-    page_size: PageSize = 20,
-):
-    """只提供普通用户的账号标识、用户名、状态、注册时间和数量统计。"""
-    with request.app.state.engine.connect() as conn:
-        conn.exec_driver_sql("BEGIN")
-        return management.directory(conn, q, page, page_size)
-
-
-@router.put("/users/{uid}/status")
-def change_status(uid: str, body: AccountStatus, request: Request, actor: str = Depends(admin_id)):
-    """禁用或解禁普通账号。状态改变、会话撤销和审计在同一事务中完成。"""
-    with write(request.app.state.engine) as conn:
-        return accounts.set_status(conn, actor, uid, body.enabled, body.reason)
 
 
 @router.get("/cleanup/runs")
@@ -209,3 +184,84 @@ async def health(request: Request):
             "model": settings.model,
         },
     }
+
+
+class EnableUser(Switch):
+    # Existing Studio callers may omit this optional audit note.
+    reason: (
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
+        | None
+    ) = None
+
+
+@router.get("/users")
+def user_list(
+    request: Request, page: Page = 1, page_size: PageSize = 20, q: str = Query("", max_length=80)
+):
+    """保留工作室账号字段，添加用户搜索和用量统计。"""
+    with request.app.state.engine.connect() as conn:
+        conn.exec_driver_sql("BEGIN")
+        return management.directory(conn, q, page, page_size)
+
+
+@router.put("/users/{uid}/enabled")
+def set_user_enabled(uid: str, body: EnableUser, request: Request, actor: str = Depends(admin_id)):
+    with write(request.app.state.engine) as conn:
+        row = conn.execute(
+            select(users.c.username, users.c.disabled).where(
+                users.c.id == uid, users.c.is_admin.is_(False)
+            )
+        ).first()
+        if not row or uid == actor:
+            raise problem(403, "PROTECTED", "只能管理普通用户")
+        was_enabled = not row.disabled
+        if was_enabled != body.enabled:
+            conn.execute(users.update().where(users.c.id == uid).values(disabled=not body.enabled))
+            if not body.enabled:
+                conn.execute(sessions.delete().where(sessions.c.user_id == uid))
+            accounts.clear_limit(conn, row.username)
+            audit.account_status(
+                conn, actor, uid, row.username, was_enabled, body.enabled, body.reason
+            )
+    return {"enabled": body.enabled}
+
+
+@router.get("/jobs")
+def job_list(request: Request, page: Page = 1, page_size: PageSize = 20):
+    query = (
+        select(
+            jobs.c.id,
+            users.c.username,
+            jobs.c.type,
+            jobs.c.status,
+            jobs.c.created_at,
+            jobs.c.step,
+            jobs.c.sample_step,
+        )
+        .join(users)
+        .where(jobs.c.deleted_at.is_(None))
+        .order_by(jobs.c.created_at.desc(), jobs.c.id)
+    )
+    with request.app.state.engine.connect() as conn:
+        return paginate(conn, query, page, page_size)
+
+
+@router.post("/jobs/{jid}/cancel")
+def cancel_queued(jid: str, request: Request, actor: str = Depends(admin_id)):
+    with write(request.app.state.engine) as conn:
+        changed = conn.execute(
+            jobs.update()
+            .where(jobs.c.id == jid, jobs.c.status == "queued", jobs.c.deleted_at.is_(None))
+            .values(status="cancelled", step="cancelled", updated_at=utc())
+        )
+        if not changed.rowcount:
+            raise problem(409, "NOT_QUEUED", "任务已离开队列，请刷新")
+        conn.execute(
+            api_usage.update()
+            .where(api_usage.c.job_id == jid)
+            .values(reserved_microyuan=0, state="released")
+        )
+        tickets = release_files(conn, drop_inputs(conn, jid))
+        audit.job_cancelled(conn, actor, jid)
+    retention.drain(request.app.state.engine, request.app.state.settings.data, tickets)
+    return {"status": "cancelled"}

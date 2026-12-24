@@ -3,9 +3,9 @@
 from datetime import UTC, datetime, timedelta, timezone
 from threading import Lock
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, true
 
-from . import accounts, audit, retention
+from . import audit, retention
 from .models import files, jobs, photos, users, works
 
 LOCAL_TIME = timezone(timedelta(hours=8))
@@ -167,9 +167,11 @@ def overview(conn, *, auto_running):
 def directory(conn, q, page, page_size):
     now = datetime.now(UTC)
     # Page first; per-user counts use indexed keys. No private file or account details.
-    matches = users.c.is_admin.is_(False)
+    matches = true()
     if q.strip():
-        matches &= users.c.username.icontains(q.strip(), autoescape=True)
+        matches &= users.c.username.icontains(
+            q.strip(), autoescape=True
+        ) | users.c.nickname.icontains(q.strip(), autoescape=True)
     total = conn.scalar(select(func.count()).select_from(users).where(matches))
 
     def count(resource, condition):
@@ -185,7 +187,9 @@ def directory(conn, q, page, page_size):
     query = (
         select(
             users.c.id,
-            accounts.enabled(users.c.id).label("enabled"),
+            users.c.nickname,
+            users.c.is_admin,
+            users.c.disabled,
             users.c.username,
             users.c.created_at,
             count(photos, retention.visible(photos, now=now)),

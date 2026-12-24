@@ -1,17 +1,16 @@
-import {icon,badge,blank} from './admin-view.js'
+import {icon,badge} from './admin-view.js'
 
 const kinds={id_photo:'证件照',portrait_style:'写真风格',garment:'试穿上装'}
 const glyphs={id_photo:'id',portrait_style:'magic',garment:'shirt'}
 const allowedColor=value=>/^#[0-9a-f]{6}$/i.test(value)?value:'#438edb'
 const unit=(n,label)=>Number(n).toLocaleString('zh-CN')+label
 
-export function createTemplateManager({root,api,dialog,show,note,esc,confirm,pages,time,isActive,reset,saved}){
- let kind='',previewUrl='',generation=0
- const local=q=>root.querySelector(q)
+export function createTemplateManager({api,dialog,show,note,esc,pages,time,active,back,saved}){
+ let previewUrl=''
  const field=id=>dialog.querySelector('#'+id)
  const release=()=>{if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=''}}
  dialog.addEventListener('close',release)
- const choices=(value,all=false)=>(all?'<option value="">所有类型</option>':'')+Object.entries(kinds).map(([k,n])=>
+ const choices=value=>Object.entries(kinds).map(([k,n])=>
   `<option value="${k}" ${value===k?'selected':''}>${n}</option>`).join('')
  function description(t){
   const p=t.params
@@ -28,44 +27,15 @@ export function createTemplateManager({root,api,dialog,show,note,esc,confirm,pag
   }
   return icon(glyphs[t.type])
  }
- async function load(page){
-  const q=new URLSearchParams({page,page_size:12,include_unavailable:true})
-  if(kind)q.set('type',kind)
-  return api('templates?'+q)
- }
- function view(data){
-  return `<section class="mgr-box tpl-board">
-   <div class="mgr-title"><h3>模板管理</h3>
-    <div class="tpl-controls"><select aria-label="模板类型" id="tplFilter">${choices(kind,true)}</select>
-     <button id="newTemplate" class="primary"><span aria-hidden="true">＋</span>新建模板</button></div></div>
-   <p class="mgr-help">新模板保存为草稿，上架后用户可选。修改会生成新版本，已提交的任务仍使用当时的配置。</p>
-   ${data.items.length?`<div class="tpl-grid">${data.items.map((t,i)=>`
-    <article class="tpl-card" data-tpl="${i}">
-     <div class="tpl-body">
-      <div class="tpl-thumbnail">${preview(t)}</div>
-      <div class="tpl-copy">
-       <div class="tpl-kind">${kinds[t.type]} <span class="tpl-version">v${t.version}</span></div>
-       <h4>${esc(t.name)}</h4>
-       <span class="tpl-brief" title="${esc(description(t))}">${esc(description(t))}</span>
-      </div>
-     </div>
-     <div class="tpl-actions">
-      ${badge(t.available?'已上架':'未上架',t.available?'good':'muted')}
-      <button data-edit>编辑</button><button data-history>历史</button>
-      <button data-publish class="${t.available?'':'tpl-on'}">${t.available?'下架':'上架'}</button>
-     </div>
-    </article>`).join('')}</div>`:blank('还没有这类模板，点击「新建模板」添加')}
-   ${pages(data)}</section>`
- }
  function editor(t){
-  if(!isActive())return
+  if(!active())return
   const p=t?.params||{}, editing=!!t
   release()
   show(editing?'编辑模板 · v'+t.version:'新建模板',`
    <form id="tplEditor">
     <div class="tpl-pair">
      <label>模板名称<input id="tplName" required maxlength="80" placeholder="例如，校园报名照" value="${esc(t?.name||'')}"></label>
-     <label>模板类型<select id="tplType" ${editing?'disabled':''}>${choices(t?.type||kind||'id_photo')}</select></label>
+     <label>模板类型<select id="tplType" ${editing?'disabled':''}>${choices(t?.type||'id_photo')}</select></label>
     </div>
     <div id="tplParams"></div>
     <div class="tpl-asset">
@@ -121,7 +91,7 @@ export function createTemplateManager({root,api,dialog,show,note,esc,confirm,pag
    picture()
   }
   field('tplClear').onclick=()=>{upload.value='';remove=true;picture()}
-  field('tplCancel').onclick=()=>dialog.close()
+  field('tplCancel').onclick=()=>{release();back()}
   parameters()
   field('tplName').focus()
   form.onsubmit=async e=>{
@@ -146,23 +116,20 @@ export function createTemplateManager({root,api,dialog,show,note,esc,confirm,pag
    button.disabled=true
    try{
     const result=await api('admin/templates'+(t?'/'+t.id:''),data,undefined,editing?'PUT':'POST')
-    if(!isActive())return
-    if(form.isConnected&&dialog.open)dialog.close()
-    if(kind&&kind!==type)kind=type
-    note(editing?'已保存版本 v'+result.version:'草稿已保存，上架后即可使用')
-    await saved()
+    release()
+    if(active()&&form.isConnected&&dialog.open)await saved(editing?'已保存版本 v'+result.version:'草稿已保存，上架后即可使用')
    }catch(err){if(form.isConnected&&dialog.open)note(err.message)}
    finally{button.disabled=false}
   }
  }
  async function history(t,page=1){
-  const revision=++generation
+  if(!active())return
   const path='admin/templates/'+t.id+'/versions'
   show('版本历史','<p>正在读取版本…</p>',true)
   const marker=field('body').firstElementChild
   try{
    const list=await api(path+'?page='+page+'&page_size=5')
-   if(!isActive()||revision!==generation||!dialog.open||!marker.isConnected)return
+   if(!active()||!dialog.open||!marker.isConnected)return
    show('版本历史',`<p>恢复旧版会创建新版本，并保留当前上下架状态。</p>
     <div class="tpl-list">${list.items.map(v=>`<div class="tpl-past">
      <div class="tpl-thumbnail">${preview(v)}</div>
@@ -173,32 +140,19 @@ export function createTemplateManager({root,api,dialog,show,note,esc,confirm,pag
       ${v.type==='portrait_style'?`<small>${esc(v.params.size||'1024*1024')}，${v.params.n||1} 张</small><p>${esc(v.params.negative_prompt||'')}</p>`:''}
       </details></div>
      ${v.version===list.total?badge('当前版本','good'):`<button class="outline" data-restore="${v.version}">恢复</button>`}</div>`).join('')}</div>
-    ${pages(list)}`,true)
+    ${pages(list)}<div class="actions"><button id="backToTemplates">返回模板</button></div>`,true)
+   field('backToTemplates').onclick=back
    dialog.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>history(t,+b.dataset.page))
-   dialog.querySelectorAll('[data-restore]').forEach(b=>b.onclick=()=>{
+   dialog.querySelectorAll('[data-restore]').forEach(b=>b.onclick=async()=>{
     const v=Number(b.dataset.restore)
-    confirm('恢复至 v'+v+' 的配置？','将从这版配置和参考图创建 v'+(list.total+1)+'，已提交任务不受影响。','确认恢复',async()=>{
+    if(!confirm(`恢复至 v${v} 的配置？将创建 v${list.total+1}，已提交任务不受影响。`))return
+    b.disabled=true
+    try{
      const next=await api(path+'/'+v+'/restore',{expected_version:list.total})
-     return '已恢复为新版本 v'+next.version
-    },true)
+     if(active()&&dialog.open&&b.isConnected)await saved('已恢复为新版本 v'+next.version)
+    }finally{b.disabled=false}
    })
   }catch(err){if(marker.isConnected&&dialog.open)note(err.message)}
  }
- function bind(data){
-  local('#newTemplate').onclick=()=>editor()
-  local('#tplFilter').onchange=e=>{kind=e.target.value;reset()}
-  root.querySelectorAll('[data-tpl]').forEach(card=>{
-   const t=data.items[+card.dataset.tpl]
-   card.querySelector('[data-edit]').onclick=()=>editor(t)
-   card.querySelector('[data-history]').onclick=()=>history(t)
-   card.querySelector('[data-publish]').onclick=()=>{
-    const verb=t.available?'下架':'上架'
-    confirm(verb+'模板？','「'+t.name+'」'+(t.available?'下架后不能用于新任务，已提交的任务不受影响。':'及其示例图将对登录用户可见，请确认有权发布。'),'确认'+verb,async()=>{
-     await api('admin/templates/'+t.id+'/availability',{available:!t.available,expected_version:t.version},undefined,'PATCH')
-     return '模板已'+verb
-    },true)
-   }
-  })
- }
- return {view,load,bind,resetFilters(){kind='';++generation;release()}}
+ return {editor,history}
 }

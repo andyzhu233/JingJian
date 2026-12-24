@@ -16,7 +16,7 @@ $py = '.\backend\.venv\Scripts\python.exe'
 & $py -B .\scripts\bench_cleanup.py --size 1000 --batch 64
 ```
 
-第一条命令在临时库中跑 7 项接口测试，用项目自带图片模拟成片。第二条命令分批处理 1,000 条临时记录。两者都不会打开现有用户库。核对权限时，普通用户访问管理员接口应返回 403，读取别人的照片或已撤销的文件应返回 404。
+第一条命令在临时库中运行照片生命周期与管理员接口测试，用项目自带图片模拟成片。第二条命令分批处理 1,000 条临时记录。两者都不会打开现有用户库。核对权限时，普通用户访问管理员接口应返回 403，读取别人的照片或已撤销的文件应返回 404。
 
 ### 2. 已有 CPU 证件照模型时，离线检查中文目录兼容性
 
@@ -89,8 +89,8 @@ $py = '.\backend\.venv\Scripts\python.exe'
 
 | 参数 | 含义 |
 | --- | --- |
-| `actor_id`、`target_id` | 管理员 UUID、目标模板 UUID，均可省略 |
-| `action` | `admin.login`、`account.status`、`template.create`、`template.update`、`template.restore`、`template.availability`、`portrait.switch`、`tryon.switch`、`cleanup.run` |
+| `actor_id`、`target_id` | 管理员 UUID、操作目标 UUID（账号、模板或任务），均可省略 |
+| `action` | `admin.login`、`account.status`、`job.cancel`、`template.create`、`template.update`、`template.restore`、`template.availability`、`portrait.switch`、`tryon.switch`、`cleanup.run` |
 | `outcome` | `succeeded`、`failed`、`pending`、`unknown` |
 | `start`、`end` | 需包含时区，左闭右开。使用 `Z` 或将时区里的加号写成 `%2B` |
 | `page`、`page_size` | 页码从 1 开始，默认每页 20 条，单页上限 100 条 |

@@ -34,6 +34,13 @@ CLIENTS = 50
 TASKS = 10
 
 
+def system_label():
+    # Python 3.11 can report Windows 11 as "10". Record the actual OS build instead.
+    if sys.platform == "win32":
+        return f"Windows (build {sys.getwindowsversion().build})"
+    return f"{platform.system()} {platform.release()}"
+
+
 def metrics(values):
     data = sorted(values)
 
@@ -78,6 +85,9 @@ def service(data):
             origins=frozenset([url]),
             api_key="",
             api_host="",
+            billing_id="",
+            billing_secret="",
+            billing_token="",
             gpu_url="",
             worker_token="",
             daily_budget=0,
@@ -318,7 +328,7 @@ async def exercise(url, data, photo):
         took = round(time.perf_counter() - t0, 3)
     report = {
         "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
-        "system": platform.system() + " " + platform.release(),
+        "system": system_label(),
         "python": platform.python_version(),
         "sqlite": sqlite3.sqlite_version,
         "logical_cpu": os.cpu_count(),

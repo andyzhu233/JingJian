@@ -86,7 +86,7 @@ def photo(c):
 
 def access(c, user_id, enabled, reason="课堂核对", **kwargs):
     return c.put(
-        ADMIN + f"/users/{user_id}/status", json={"enabled": enabled, "reason": reason}, **kwargs
+        ADMIN + f"/users/{user_id}/enabled", json={"enabled": enabled, "reason": reason}, **kwargs
     )
 
 
@@ -124,9 +124,9 @@ def test_disable_every_session_then_relogin_and_audit(client):
     assert access(c, member["id"], False, "  ").status_code == 422
     assert access(c, member["id"], False, headers={"X-CSRF-Token": "invalid"}).status_code == 403
     assert access(c, member["id"], False).status_code == 200
-    data = c.get(ADMIN + "/users").json()["items"][0]
-    assert data["id"] == member["id"] and data["enabled"] is False
-    assert sign(c, "member", expected=403).json()["error"]["code"] == "ACCOUNT_DISABLED"
+    data = c.get(ADMIN + "/users", params={"q":"member"}).json()["items"][0]
+    assert data["id"] == member["id"] and data["disabled"] is True
+    assert sign(c, "member", expected=403).json()["error"]["code"] == "LOGIN_DISABLED"
     for cookie in [first, second]:
         assert session(c, cookie) is None
         assert c.get(A + f"/photos/{pid}/file").status_code == 401

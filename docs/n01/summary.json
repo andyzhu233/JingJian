@@ -1,109 +1,109 @@
 {
-  "created_at": "2026-12-23T11:50:38+00:00",
-  "system": "Windows 10",
+  "created_at": "2026-12-24T13:38:17+00:00",
+  "system": "Windows (build 26200)",
   "python": "3.11.9",
   "sqlite": "3.45.1",
   "logical_cpu": 32,
   "clients": 50,
   "concurrent_submissions": 10,
   "distinct_ids": 10,
-  "dispatch_span_ms": 19.945,
+  "dispatch_span_ms": 9.678,
   "engine": "Hivision / ONNX Runtime CPU",
   "mock": false,
   "warmup": {
     "client": 1,
-    "submit_ms": 28.642,
-    "queue_ms": 86,
-    "run_ms": 5858,
-    "finish_ms": 6013.745,
+    "submit_ms": 13.747,
+    "queue_ms": 159,
+    "run_ms": 815,
+    "finish_ms": 1129.341,
     "valid": true,
     "status": "succeeded"
   },
-  "elapsed_s": 8.217,
-  "http_requests": 386,
+  "elapsed_s": 5.418,
+  "http_requests": 397,
   "http_errors": 0,
-  "requests_per_second": 46.98,
+  "requests_per_second": 73.27,
   "verified_images": 10,
   "by_route": {
     "auth/session": {
       "count": 58,
-      "p50_ms": 637.425,
-      "p95_ms": 887.791,
-      "max_ms": 1104.998
+      "p50_ms": 262.432,
+      "p95_ms": 362.963,
+      "max_ms": 395.997
     },
     "download": {
       "count": 10,
-      "p50_ms": 73.419,
-      "p95_ms": 857.067,
-      "max_ms": 857.067
+      "p50_ms": 18.397,
+      "p95_ms": 281.395,
+      "max_ms": 281.395
     },
     "jobs": {
       "count": 58,
-      "p50_ms": 694.573,
-      "p95_ms": 881.122,
-      "max_ms": 1093.804
+      "p50_ms": 300.203,
+      "p95_ms": 381.549,
+      "max_ms": 396.138
     },
     "photos": {
       "count": 58,
-      "p50_ms": 713.023,
-      "p95_ms": 841.391,
-      "max_ms": 1097.568
+      "p50_ms": 298.222,
+      "p95_ms": 383.48,
+      "max_ms": 393.216
     },
     "poll": {
-      "count": 76,
-      "p50_ms": 318.186,
-      "p95_ms": 673.14,
-      "max_ms": 683.465
+      "count": 87,
+      "p50_ms": 73.447,
+      "p95_ms": 325.693,
+      "max_ms": 336.229
     },
     "submit": {
       "count": 10,
-      "p50_ms": 501.993,
-      "p95_ms": 540.07,
-      "max_ms": 540.07
+      "p50_ms": 202.962,
+      "p95_ms": 398.6,
+      "max_ms": 398.6
     },
     "templates": {
       "count": 58,
-      "p50_ms": 649.021,
-      "p95_ms": 844.249,
-      "max_ms": 1093.276
+      "p50_ms": 233.588,
+      "p95_ms": 361.259,
+      "max_ms": 393.362
     },
     "works": {
       "count": 58,
-      "p50_ms": 694.256,
-      "p95_ms": 950.14,
-      "max_ms": 1102.5
+      "p50_ms": 297.286,
+      "p95_ms": 385.951,
+      "max_ms": 393.663
     }
   },
   "non_inference": {
     "count": 290,
-    "p50_ms": 671.836,
-    "p95_ms": 859.767,
-    "max_ms": 1104.998
+    "p50_ms": 280.767,
+    "p95_ms": 381.574,
+    "max_ms": 396.138
   },
   "all_http": {
-    "count": 386,
-    "p50_ms": 638.772,
-    "p95_ms": 835.377,
-    "max_ms": 1104.998
+    "count": 397,
+    "p50_ms": 254.946,
+    "p95_ms": 379.289,
+    "max_ms": 398.6
   },
   "job_ms": {
     "queue_ms": {
       "count": 10,
-      "p50_ms": 3215,
-      "p95_ms": 6991,
-      "max_ms": 6991
+      "p50_ms": 2218,
+      "p95_ms": 4630,
+      "max_ms": 4630
     },
     "run_ms": {
       "count": 10,
-      "p50_ms": 608,
-      "p95_ms": 789,
-      "max_ms": 789
+      "p50_ms": 319,
+      "p95_ms": 387,
+      "max_ms": 387
     },
     "finish_ms": {
       "count": 10,
-      "p50_ms": 5494.126,
-      "p95_ms": 8166.112,
-      "max_ms": 8166.112
+      "p50_ms": 2930.282,
+      "p95_ms": 5400.927,
+      "max_ms": 5400.927
     }
   },
   "checks": {

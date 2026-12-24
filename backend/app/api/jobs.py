@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import func, select
 
 from .. import accounts, audit, catalog, qwen_provider, retention
+from ..billing import day_window
 from ..config import CONSENT_VERSION, id_photo_ready
 from ..db import paginate, write
 from ..models import api_usage, job_inputs, jobs, photos, templates, utc, uuid, works
@@ -72,6 +73,7 @@ PUBLIC = [
     jobs.c.type,
     jobs.c.status,
     jobs.c.step,
+    jobs.c.sample_step,
     jobs.c.params,
     jobs.c.template_id,
     catalog.job_version(jobs),
@@ -118,14 +120,41 @@ def detail(conn, jid, uid):
     return dict(row, works=outputs, requested_count=requested, warnings=warnings)
 
 
+@router.get("/budget")
+def budget(request: Request, uid: str = Depends(user_id)):
+    cfg = request.app.state.settings
+    today, start, end = day_window()
+    costs = select(
+        func.coalesce(func.sum(api_usage.c.settled_microyuan), 0),
+        func.coalesce(func.sum(api_usage.c.reserved_microyuan), 0),
+    ).where(api_usage.c.created_at >= start, api_usage.c.created_at < end)
+    with request.app.state.engine.connect() as conn:
+        # Show the user's numbers and the shared budget at the same instant.
+        conn.exec_driver_sql("BEGIN")
+        spent, reserved = conn.execute(costs).one()
+        personal, held = conn.execute(costs.where(api_usage.c.user_id == uid)).one()
+    return {
+        "day": today,
+        "personal": personal,
+        "held": held,
+        "spent": spent,
+        "reserved": reserved,
+        "daily": cfg.daily_budget,
+        "per_job": cfg.job_budget,
+        "remaining": max(0, cfg.daily_budget - spent - reserved),
+    }
+
+
 def reserve(conn, settings, uid, jid, inputs, n):
     cost = qwen_provider.estimate_portrait_microyuan(inputs, n)
+    created = utc()
+    _, start, end = day_window(created)
     daily = conn.scalar(
         select(
             func.coalesce(
                 func.sum(api_usage.c.reserved_microyuan + api_usage.c.settled_microyuan), 0
             )
-        ).where(api_usage.c.created_at >= utc()[:10])
+        ).where(api_usage.c.created_at >= start, api_usage.c.created_at < end)
     )
     if cost > settings.job_budget or daily + cost > settings.daily_budget:
         raise problem(429, "BUDGET_EXCEEDED", "写真预算不足")
@@ -134,6 +163,7 @@ def reserve(conn, settings, uid, jid, inputs, n):
             user_id=uid,
             job_id=jid,
             provider="bailian",
+            created_at=created,
             model=settings.model,
             reserved_microyuan=cost,
             state="reserved",

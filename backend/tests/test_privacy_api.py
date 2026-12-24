@@ -63,7 +63,9 @@ class PrivacyAPI(unittest.TestCase):
 
     def request(self, method, route, status=200, **kwargs):
         r = self.client.request(method, API + route, **kwargs)
-        self.assertEqual(r.status_code, status, f"{method} {route.split('/')[1]} returned {r.status_code}")
+        self.assertEqual(
+            r.status_code, status, f"{method} {route.split('/')[1]} returned {r.status_code}"
+        )
         return r
 
     def login(self, name, *, register=False):
@@ -84,7 +86,8 @@ class PrivacyAPI(unittest.TestCase):
             "POST", "/photos", 201, files={"file": ("sample.jpg", data, "image/jpeg")}
         ).json()
         self.assertEqual(
-            datetime.fromisoformat(result["expires_at"]) - datetime.fromisoformat(result["created_at"]),
+            datetime.fromisoformat(result["expires_at"])
+            - datetime.fromisoformat(result["created_at"]),
             timedelta(days=7),
         )
         return result["id"]
@@ -115,9 +118,64 @@ class PrivacyAPI(unittest.TestCase):
         with self.engine.begin() as conn:
             for key in ids:
                 changed = conn.exec_driver_sql(
-                    "UPDATE jj_deadlines SET expires_at='2000-01-01T00:00:00.000Z' WHERE item_id=?", (key,)
+                    "UPDATE jj_deadlines SET expires_at='2000-01-01T00:00:00.000Z' WHERE item_id=?",
+                    (key,),
                 )
                 self.assertEqual(changed.rowcount, 1)
+
+    def test_source_comparison_respects_expiration_and_owner(self):
+        self.login("owner", register=True)
+        pid = self.upload()
+        _, wid = self.finish(pid)
+        route = f"/works/{wid}/source"
+        self.assertEqual(self.request("GET", route).json()["photo_id"], pid)
+        self.login("other", register=True)
+        self.request("GET", route, 404)
+        self.login("owner")
+        self.expire(pid)
+        self.assertIsNone(self.request("GET", route).json()["photo_id"])
+        self.expire(wid)
+        self.request("GET", route, 404)
+
+    def test_cancel_queued_releases_last_reference_and_is_audited(self):
+        self.login("owner", register=True)
+        pid = self.upload()
+        with patch.dict(jobs.LIMITS, {"id_photo": 0}):
+            jid = self.submit(pid)["id"]
+            self.request("DELETE", f"/photos/{pid}", 204)
+            self.request("POST", f"/admin/jobs/{jid}/cancel", 403, json={})
+            self.login("admin")
+            self.assertEqual(self.request("GET", "/admin/cleanup").json()["pending"], 1)
+            self.request("POST", f"/admin/jobs/{jid}/cancel", json={})
+            self.request("POST", f"/admin/jobs/{jid}/cancel", 409, json={})
+            self.assertEqual(self.request("GET", "/admin/cleanup").json()["pending"], 0)
+            event = self.request("GET", "/admin/audit?action=job.cancel").json()["items"][0]
+            self.assertEqual(event["target_id"], jid)
+        self.assertFalse(list((self.root / "uploads").glob("*/*.*")))
+
+    def test_legacy_disabled_account_survives_switch_to_studio(self):
+        member = self.login("member", register=True)
+        with self.engine.begin() as conn:
+            conn.exec_driver_sql(
+                "CREATE TABLE IF NOT EXISTS jj_disabled_accounts(user_id TEXT PRIMARY KEY, disabled_at TEXT)"
+            )
+            conn.exec_driver_sql(
+                "INSERT INTO jj_disabled_accounts VALUES (?, '2026-12-21')", (member,)
+            )
+        self.service.close()
+        for iteration in (1, 2):
+            with TestClient(
+                create_app(self.config, transport=httpx.MockTransport(reject_external))
+            ) as client:
+                self.client = client
+                self.login("admin")
+                data = self.request("GET", "/admin/users", params={"q": "member"}).json()["items"][
+                    0
+                ]
+                self.assertEqual(data["disabled"], iteration == 1)
+                if iteration == 1:
+                    self.request("PUT", f"/admin/users/{member}/enabled", json={"enabled": True})
+                self.login("member")
 
     def test_studio_result_and_library_show_the_same_expiry(self):
         self.login("studio", register=True)
@@ -127,7 +185,8 @@ class PrivacyAPI(unittest.TestCase):
         self.assertEqual(output["id"], wid)
         self.assertEqual(output.get("expires_at"), item["expires_at"])
         self.assertEqual(
-            datetime.fromisoformat(output["expires_at"]) - datetime.fromisoformat(item["created_at"]),
+            datetime.fromisoformat(output["expires_at"])
+            - datetime.fromisoformat(item["created_at"]),
             timedelta(days=7),
         )
 
@@ -172,7 +231,9 @@ class PrivacyAPI(unittest.TestCase):
         self.assertEqual(self.request("GET", "/admin/cleanup").json()["expired_waiting"], 2)
         self.assertEqual(retention.sweep(self.engine, self.root, batch=1)["removed"], 2)
         result = self.request("GET", "/admin/cleanup").json()
-        self.assertEqual((result["pending"], result["cleaned"], result["expired_waiting"]), (0, 2, 0))
+        self.assertEqual(
+            (result["pending"], result["cleaned"], result["expired_waiting"]), (0, 2, 0)
+        )
 
     def test_real_sessions_admin_audit_and_csrf(self):
         for route in ("/admin/audit", "/admin/cleanup"):
@@ -246,7 +307,7 @@ class PrivacyAPI(unittest.TestCase):
     def test_disk_lock_revokes_access_and_exposes_no_path_to_admin(self):
         self.login("member", register=True)
         pid = self.upload()
-        target, = (self.root / "uploads").glob("*/*.*")
+        (target,) = (self.root / "uploads").glob("*/*.*")
         unlink = Path.unlink
 
         def locked(path, *args, **kwargs):
@@ -285,7 +346,9 @@ class PrivacyAPI(unittest.TestCase):
         self.login("admin")
         for method, route, data in calls:
             self.request(method, route, 403, json=data, headers={"X-CSRF-Token": "wrong"})
-            self.request(method, route, 403, json=data, headers={"Origin": "https://example.invalid"})
+            self.request(
+                method, route, 403, json=data, headers={"Origin": "https://example.invalid"}
+            )
         self.request("POST", "/admin/cleanup/run", 422, json={})
         self.request("POST", "/admin/cleanup/run", 422, json={"confirm": "all"})
         for route in endpoints:
@@ -306,7 +369,9 @@ class PrivacyAPI(unittest.TestCase):
         self.assertEqual((snapshot["users"], snapshot["photos"], snapshot["works"]), (2, 2, 1))
         self.assertEqual((snapshot["production"]["total"], snapshot["production"]["mock"]), (0, 1))
         with self.engine.begin() as conn:
-            size = conn.exec_driver_sql("SELECT sum(size_bytes) FROM files WHERE user_id IS NOT NULL").scalar()
+            size = conn.exec_driver_sql(
+                "SELECT sum(size_bytes) FROM files WHERE user_id IS NOT NULL"
+            ).scalar()
             conn.exec_driver_sql("UPDATE jobs SET mock=0 WHERE id=?", (jid,))
         self.assertEqual(snapshot["storage_bytes"], size)
         real = self.request("GET", "/admin/overview").json()["production"]
@@ -330,7 +395,8 @@ class PrivacyAPI(unittest.TestCase):
         with self.engine.begin() as conn:
             conn.exec_driver_sql(
                 "UPDATE jj_deadlines SET expires_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','+2 hours') "
-                "WHERE item_id=?", (fresh,)
+                "WHERE item_id=?",
+                (fresh,),
             )
         report = self.request("GET", "/admin/overview").json()
         self.assertEqual(report["photos"], 1)
@@ -340,7 +406,9 @@ class PrivacyAPI(unittest.TestCase):
         result = self.request("POST", "/admin/cleanup/run", json=options).json()
         self.assertEqual((result["expired"], result["removed"], result["failed"]), (1, 1, 0))
         latest = self.request("GET", "/admin/cleanup/runs").json()["items"][0]
-        self.assertEqual((latest["source"], latest["removed"], latest["outcome"]), ("manual", 1, "succeeded"))
+        self.assertEqual(
+            (latest["source"], latest["removed"], latest["outcome"]), ("manual", 1, "succeeded")
+        )
         self.assertTrue(latest["finished_at"])
         self.assertEqual(self.request("GET", "/admin/audit?action=cleanup.run").json()["total"], 1)
         again = self.request("POST", "/admin/cleanup/run", json=options).json()
@@ -360,19 +428,29 @@ class PrivacyAPI(unittest.TestCase):
         log = self.request("GET", "/admin/audit?action=tryon.switch").json()["items"][0]
         self.assertEqual((log["before_value"], log["after_value"]), (True, False))
         self.service.close()
-        with TestClient(create_app(self.config, transport=httpx.MockTransport(reject_external))) as client:
+        with TestClient(
+            create_app(self.config, transport=httpx.MockTransport(reject_external))
+        ) as client:
             self.client = client
             self.login("admin")
             self.assertFalse(self.request("GET", "/admin/health").json()["tryon"]["enabled"])
-            body = {"type": "virtual_tryon", "inputs": [
-                {"role": "person", "photo_id": pid}, {"role": "garment", "photo_id": pid}
-            ]}
+            body = {
+                "type": "virtual_tryon",
+                "inputs": [
+                    {"role": "person", "photo_id": pid},
+                    {"role": "garment", "photo_id": pid},
+                ],
+            }
             response = self.request(
                 "POST", "/jobs", 503, json=body, headers={"Idempotency-Key": str(uuid4())}
             )
             self.assertEqual(response.json()["error"]["code"], "TRYON_DISABLED")
             self.request("PUT", "/admin/tryon-switch", json={"enabled": True})
-            self.assertTrue(self.request("GET", "/templates").json()["capabilities"]["virtual_tryon"]["available"])
+            self.assertTrue(
+                self.request("GET", "/templates").json()["capabilities"]["virtual_tryon"][
+                    "available"
+                ]
+            )
 
     def test_console_busy_interrupted_and_no_path_in_run_history(self):
         self.login("admin")
@@ -381,7 +459,7 @@ class PrivacyAPI(unittest.TestCase):
         while time.monotonic() < deadline:
             if self.request("GET", "/admin/overview").json()["cleanup"]["latest"]:
                 break
-            time.sleep(.02)
+            time.sleep(0.02)
         body = {"confirm": "expired-only"}
         with runner.lock:
             self.request("POST", "/admin/cleanup/run", 409, json=body)
@@ -394,13 +472,19 @@ class PrivacyAPI(unittest.TestCase):
         self.assertNotIn("PRIVATE", result.text)
         self.assertEqual(result.json()["items"][0]["outcome"], "failed")
         self.assertFalse(runner.lock.locked())
-        self.assertEqual(self.request("GET", "/admin/audit?action=cleanup.run&outcome=failed").json()["total"], 1)
+        self.assertEqual(
+            self.request("GET", "/admin/audit?action=cleanup.run&outcome=failed").json()["total"], 1
+        )
 
     def test_admin_docs_match_registered_routes(self):
         stored = json.loads((BACKEND.parent / "docs/openapi.json").read_text(encoding="utf-8"))
         runtime = self.app.openapi()["paths"]
-        admin_paths = {path: value for path, value in runtime.items() if path.startswith(API + "/admin/")}
-        self.assertEqual({p: v for p, v in stored["paths"].items() if p.startswith(API + "/admin/")}, admin_paths)
+        admin_paths = {
+            path: value for path, value in runtime.items() if path.startswith(API + "/admin/")
+        }
+        self.assertEqual(
+            {p: v for p, v in stored["paths"].items() if p.startswith(API + "/admin/")}, admin_paths
+        )
         self.assertEqual(set(admin_paths[API + "/admin/cleanup/run"]), {"post"})
 
     def test_restart_catches_expiration_without_clearing_other_photos(self):
@@ -427,6 +511,8 @@ class PrivacyAPI(unittest.TestCase):
                 time.sleep(0.02)
             else:
                 self.fail("Expected the first maintenance pass to complete on startup")
-            self.assertEqual([p["id"] for p in self.request("GET", "/photos").json()["items"]], [fresh])
+            self.assertEqual(
+                [p["id"] for p in self.request("GET", "/photos").json()["items"]], [fresh]
+            )
             self.request("GET", f"/photos/{expired}/file", 404)
             self.request("GET", f"/photos/{fresh}/file")

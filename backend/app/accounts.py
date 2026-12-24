@@ -6,22 +6,29 @@ import math
 from time import time as clock
 
 from fastapi import HTTPException
-from sqlalchemy import column, delete, exists, select, table
+from sqlalchemy import exists, select
 
-from . import audit
-from .api import not_found, problem
-from .models import sessions, users, utc
+from .models import users
 
 WINDOW_SECONDS = 15 * 60
 MAX_FAILURES = 5
 LOCK_SECONDS = 15 * 60
-BLOCKS = table("jj_disabled_accounts", column("user_id"))
 
 
 def install(conn):
-    conn.exec_driver_sql("""CREATE TABLE IF NOT EXISTS jj_disabled_accounts(
-        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-        disabled_at TEXT NOT NULL)""")
+    """Adopt the Studio 0002_studio schema. Only users.disabled controls account access."""
+    if conn.exec_driver_sql(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='jj_disabled_accounts'"
+    ).first():
+        conn.exec_driver_sql("""UPDATE users SET disabled=1 WHERE is_admin=0
+          AND id IN (SELECT user_id FROM jj_disabled_accounts)""")
+        conn.exec_driver_sql(
+            "DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE disabled=1)"
+        )
+        if conn.exec_driver_sql("""SELECT 1 FROM jj_disabled_accounts d LEFT JOIN users u ON u.id=d.user_id
+             WHERE u.id IS NULL OR u.disabled=0 LIMIT 1""").first():
+            raise RuntimeError("Cannot safely migrate previous disabled accounts")
+        conn.exec_driver_sql("DROP TABLE jj_disabled_accounts")
     conn.exec_driver_sql("""CREATE TABLE IF NOT EXISTS jj_login_limits(
         account_key TEXT PRIMARY KEY, failures TEXT NOT NULL,
         locked_until REAL NOT NULL, expires_at REAL NOT NULL)""")
@@ -32,7 +39,7 @@ def install(conn):
 
 
 def enabled(user_id):
-    return ~exists(select(BLOCKS.c.user_id).where(BLOCKS.c.user_id == user_id))
+    return ~exists(select(users.c.id).where(users.c.id == user_id, users.c.disabled.is_(True)))
 
 
 def key(name):
@@ -87,31 +94,3 @@ def failed_login(conn, name):
 
 def clear_limit(conn, name):
     conn.exec_driver_sql("DELETE FROM jj_login_limits WHERE account_key=?", (key(name),))
-
-
-def set_status(conn, actor, uid, allow, reason):
-    row = (
-        conn.execute(
-            select(users.c.username, users.c.is_admin, enabled(users.c.id).label("enabled")).where(
-                users.c.id == uid
-            )
-        )
-        .mappings()
-        .first()
-    )
-    if not row:
-        raise not_found()
-    if row["is_admin"] or uid == actor:
-        raise problem(403, "ADMIN_PROTECTED", "无法更改管理员账号状态")
-    old = bool(row["enabled"])
-    if old == allow:
-        return {"id": uid, "enabled": allow, "revoked_sessions": 0, "changed": False}
-    if allow:
-        conn.exec_driver_sql("DELETE FROM jj_disabled_accounts WHERE user_id=?", (uid,))
-    else:
-        conn.exec_driver_sql("INSERT INTO jj_disabled_accounts VALUES(?,?)", (uid, utc()))
-    # Revoked session IDs must remain invalid after re-enabling.
-    revoked = conn.execute(delete(sessions).where(sessions.c.user_id == uid)).rowcount
-    clear_limit(conn, row["username"])
-    audit.account_status(conn, actor, uid, row["username"], old, allow, reason)
-    return {"id": uid, "enabled": allow, "revoked_sessions": revoked, "changed": True}

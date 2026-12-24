@@ -1,6 +1,7 @@
 """Lazy, cached CUDA/BF16 FASHN inference without database access."""
 
 import os
+from contextlib import contextmanager
 from pathlib import Path
 from threading import Lock
 from time import perf_counter
@@ -12,6 +13,34 @@ pipeline = None
 load_lock = Lock()
 
 
+@contextmanager
+def sampling_progress(model, report):
+    """The pinned FASHN sampler calls forward_for_cfg once per Euler step.
+    The worker owns a single inference thread. Restore the model even on failure.
+    """
+    if not report:
+        yield
+        return
+    import torch
+
+    original = model.forward_for_cfg
+    completed = 0
+
+    def counted(*args, **kwargs):
+        nonlocal completed
+        result = original(*args, **kwargs)
+        torch.cuda.synchronize()
+        completed += 1
+        report(completed)
+        return result
+
+    model.forward_for_cfg = counted
+    try:
+        yield
+    finally:
+        model.forward_for_cfg = original
+
+
 def run_tryon(
     person_path: Path,
     garment_path: Path,
@@ -20,6 +49,7 @@ def run_tryon(
     garment_photo_type: str = "flat-lay",
     num_timesteps: int = 30,
     seed: int = 42,
+    progress=None,
 ) -> dict:
     global pipeline
     with load_lock:
@@ -50,15 +80,16 @@ def run_tryon(
         garment = ImageOps.exif_transpose(image).convert("RGB")
     torch.cuda.synchronize()
     started = perf_counter()
-    result = pipeline(
-        person_image=person,
-        garment_image=garment,
-        category=category,
-        garment_photo_type=garment_photo_type,
-        num_samples=1,
-        num_timesteps=num_timesteps,
-        seed=seed,
-    )
+    with sampling_progress(pipeline.tryon_model if progress else None, progress):
+        result = pipeline(
+            person_image=person,
+            garment_image=garment,
+            category=category,
+            garment_photo_type=garment_photo_type,
+            num_samples=1,
+            num_timesteps=num_timesteps,
+            seed=seed,
+        )
     torch.cuda.synchronize()
     elapsed = perf_counter() - started
     output_path.parent.mkdir(parents=True, exist_ok=True)

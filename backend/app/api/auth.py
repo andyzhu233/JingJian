@@ -1,9 +1,12 @@
+import base64
 import hashlib
 import secrets
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 
 from argon2.exceptions import VerifyMismatchError
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Depends, Request, Response, UploadFile
+from PIL import Image, ImageOps
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
@@ -65,7 +68,9 @@ def public_user(conn, uid):
         return None
     return dict(
         conn.execute(
-            select(users.c.id, users.c.username, users.c.is_admin).where(users.c.id == uid)
+            select(
+                users.c.id, users.c.username, users.c.is_admin, users.c.nickname, users.c.avatar
+            ).where(users.c.id == uid)
         )
         .mappings()
         .one()
@@ -145,10 +150,15 @@ def login(body: Credentials, request: Request, response: Response):
     with write(request.app.state.engine) as conn:
         accounts.check_limit(conn, body.username)
         if valid:
-            if not conn.scalar(
-                select(users.c.id).where(users.c.id == account["id"], accounts.enabled(users.c.id))
-            ):
-                raise problem(403, "ACCOUNT_DISABLED", "该账号已被禁用，请联系管理员")
+            active = conn.scalar(
+                select(users.c.id).where(
+                    users.c.id == account["id"],
+                    users.c.disabled.is_(False),
+                    users.c.password_hash == account["password_hash"],
+                )
+            )
+            if not active:
+                raise problem(403, "LOGIN_DISABLED", "账号已停用或密码已修改")
             accounts.clear_limit(conn, body.username)
             if account["is_admin"]:
                 audit.admin_login(conn, account["id"])
@@ -164,3 +174,71 @@ def login(body: Credentials, request: Request, response: Response):
 def logout(request: Request, response: Response):
     with write(request.app.state.engine) as conn:
         return rotate(conn, request, response, None)
+
+
+class Profile(BaseModel):
+    nickname: str = Field(max_length=32)
+    clear_avatar: bool = False
+
+
+@router.patch("/profile")
+def profile(body: Profile, request: Request, uid: str = Depends(user_id)):
+    fields = {"nickname": body.nickname.strip() or None}
+    if body.clear_avatar:
+        fields["avatar"] = None
+    with write(request.app.state.engine) as conn:
+        conn.execute(users.update().where(users.c.id == uid).values(**fields))
+        return public_user(conn, uid)
+
+
+@router.post("/avatar")
+def avatar(file: UploadFile, request: Request, uid: str = Depends(user_id)):
+    raw = file.file.read(5 * 1024 * 1024 + 1)
+    if len(raw) > 5 * 1024 * 1024:
+        raise problem(413, "AVATAR_SIZE", "头像不能超过 5 MB")
+    try:
+        with Image.open(BytesIO(raw), formats=["JPEG", "PNG", "WEBP"]) as im:
+            if im.width * im.height > 16_000_000:
+                raise ValueError
+            icon = ImageOps.fit(ImageOps.exif_transpose(im).convert("RGB"), (160, 160))
+            icon.info.clear()
+            output = BytesIO()
+            icon.save(output, format="JPEG", quality=88)
+    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+        raise problem(
+            422, "AVATAR_INVALID", "请使用 1600 万像素以内的 JPG、PNG 或 WebP 图片"
+        ) from exc
+    image = "data:image/jpeg;base64," + base64.b64encode(output.getvalue()).decode("ascii")
+    with write(request.app.state.engine) as conn:
+        conn.execute(users.update().where(users.c.id == uid).values(avatar=image))
+        return public_user(conn, uid)
+
+
+class PasswordChange(BaseModel):
+    current: str = Field(min_length=1, max_length=256)
+    replacement: str = Field(min_length=8, max_length=256)
+
+
+@router.post("/password")
+def change_password(
+    body: PasswordChange, request: Request, response: Response, uid: str = Depends(user_id)
+):
+    with request.app.state.engine.connect() as conn:
+        previous = conn.scalar(select(users.c.password_hash).where(users.c.id == uid))
+    try:
+        passwords.verify(previous, body.current)
+    except VerifyMismatchError as exc:
+        raise problem(403, "WRONG_PASSWORD", "当前密码不正确") from exc
+    hashed = passwords.hash(body.replacement)
+    with write(request.app.state.engine) as conn:
+        changed = conn.execute(
+            users.update()
+            .where(
+                users.c.id == uid, users.c.password_hash == previous, users.c.disabled.is_(False)
+            )
+            .values(password_hash=hashed)
+        )
+        if not changed.rowcount:
+            raise problem(409, "ACCOUNT_CHANGED", "账号已变更，请重新登录")
+        conn.execute(sessions.delete().where(sessions.c.user_id == uid))
+        return rotate(conn, request, response, uid)
