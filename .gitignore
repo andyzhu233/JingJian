@@ -1,30 +1,39 @@
-# 本地数据、私有素材和生成结果
-/data/
+# Local secrets
+secrets/
+admin-init.txt
+管理员登录.txt
+.env*
+*.env
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+credentials.json
+id_rsa
+id_ed25519
+
+# User data and generated artifacts.
+data/
 /references/
 /photos/
 /uploads/
 /outputs/
 /artifacts/
-/test-results/
-/playwright-report/
+logs/
+*.db*
 *.sqlite*
-*.db
-*.db-journal
-*.db-shm
-*.db-wal
 *.log
+*.log.*
 *.pid
 *.partial
+*.part
+*.tmp
+*.bak
+*.swp
+*~
 
-# 密钥和本地配置
-.env
-.env.*
-!.env.example
-*.key
-*.pem
-管理员登录.txt
-
-# 虚拟环境和本地开发工具
+# Python environments, caches and build artifacts
 .venv/
 venv/
 __pycache__/
@@ -32,18 +41,43 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+.uv-cache/
 .coverage
-node_modules/
-.idea/
-.vscode/
-.DS_Store
-Thumbs.db
+.coverage.*
+htmlcov/
+*.egg-info/
+build/
+dist/
 
-# 仅跟踪随项目交付的权重和公开评估结果
+# Local model weights and caches
 /models/*
+!/models/manifest.json
+.hf-cache/
+hf-cache/
+.cache/
+*.gguf
+*.h5
+*.onnx
+*.safetensors
+*.pt
+*.pth
+*.bin
+*.npz
+*.ckpt
+
+# Bundled models for the local Flask app
 !/models/candy.onnx
 !/models/mosaic.onnx
 !/models/rvm_mobilenetv3_fp32.onnx
 !/models/studio-relight.json
 !/models/studio-relight.npz
 !/models/yunet.onnx
+
+# Frontend, test, editor and OS artifacts.
+node_modules/
+playwright-report/
+test-results/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

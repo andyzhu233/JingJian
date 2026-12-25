@@ -1,0 +1,32 @@
+[project]
+name = "jingjian-backend"
+version = "0.1.0"
+description = "JingJian V2 main backend and CPU ID-photo process"
+requires-python = ">=3.11,<3.12"
+# M0 uses Python 3.11; CPU image pins and Web dependencies are resolved in uv.lock.
+# Hivision is loaded from models/hivision/source at upstream revision
+# 5c191e2577f14755a69d9df6db415fab23aca484 (see its LOCAL_CHANGES.txt).
+dependencies = [
+    "fastapi",
+    "uvicorn",
+    "sqlalchemy>=2,<3",
+    "alembic",
+    "pydantic>=2,<3",
+    "httpx",
+    "argon2-cffi",
+    "python-multipart",
+    "pillow==11.1.0",
+    "numpy==1.26.4",
+    "onnxruntime==1.20.1",
+    "opencv-python==4.10.0.84",
+    "mtcnn-runtime==1.0.0",
+    "requests==2.32.5",
+    "tqdm==4.67.1",
+    "alibabacloud-bssopenapi20171214>=5.2.2",
+]
+
+[dependency-groups]
+dev = ["pytest", "ruff"]
+
+[tool.uv]
+package = false

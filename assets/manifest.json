@@ -1,0 +1,294 @@
+{
+  "schema_version": 1,
+  "templates": [
+    {
+      "id": "4ca523c2-1c89-45c0-bbd3-7bcc1a331001",
+      "type": "id_photo",
+      "name": "一寸证件照 · 蓝底",
+      "params": {
+        "width": 295,
+        "height": 413,
+        "dpi": 300,
+        "background": "#438EDB"
+      },
+      "available": true,
+      "asset_file_id": null
+    },
+    {
+      "id": "4ca523c2-1c89-45c0-bbd3-7bcc1a331002",
+      "type": "id_photo",
+      "name": "二寸证件照 · 白底",
+      "params": {
+        "width": 413,
+        "height": 579,
+        "dpi": 300,
+        "background": "#FFFFFF"
+      },
+      "available": true,
+      "asset_file_id": null
+    },
+    {
+      "id": "4ca523c2-1c89-45c0-bbd3-7bcc1a331003",
+      "type": "garment",
+      "name": "藏青衬衫 · 平铺示意图",
+      "params": {
+        "garment_photo_type": "flat-lay"
+      },
+      "available": true,
+      "asset_file_id": "4ca523c2-1c89-45c0-bbd3-7bcc1a331005"
+    },
+    {
+      "id": "4ca523c2-1c89-45c0-bbd3-7bcc1a331004",
+      "type": "portrait_style",
+      "name": "柔光棚拍写真",
+      "params": {
+        "prompt": "以参考图中的人物为主体，保留五官与肤色，使用柔和侧光、素色背景，生成自然的棚拍肖像。"
+      },
+      "available": true,
+      "asset_file_id": null
+    },
+    {
+      "id": "4ca523c2-1c89-45c0-bbd3-7bcc1a331010",
+      "type": "portrait_style",
+      "name": "商务精英 · 高层落地窗",
+      "params": {
+        "size": "768*1024",
+        "n": 1,
+        "prompt": "【严格多图角色分配】图1为唯一目标人物，请100%忠实保留图1人物的真实五官、脸型、年龄、发际线与肤色；图2仅作为摄影风格、布光方式、色彩基调、服装氛围与场景构图的视觉参考，严禁融合或模仿图2中任何人物的五官面孔。\n【身份保持】严格保留参考图中人物的真实面部骨骼结构、五官比例、眼型、眉形、鼻梁、唇形、真实年龄、发际线与原始肤色，保留脸部自然纹理与个人特征，严禁过度磨皮或改变人物身份。\n【服装与造型】将人物服装完整替换为高定剪裁的深藏青色精纺羊毛西装外套，内搭挺括的纯白色纯棉衬衫（微解第一颗领扣，贴合人物性别与气质），面料可见细密斜纹织感与自然肩部垂坠褶皱，衣领与颈部衔接真实贴合，发型整理得清爽利落且保留自然发丝层次。\n【构图与姿态】中近景半身肖像（胸部以上至腰部上方），竖幅构图，人物略微侧身约20度、头部自然转向镜头，双肩放松舒展、姿态沉稳自信，眼神清澈笃定、嘴角带克制自然的微笑，头顶保留恰当呼吸空间。\n【场景与空间层次】置身于现代化高层写字楼转角落地窗旁，前景边缘略带玻璃窗框的轻微虚化，背景为大幅虚化的都市玻璃幕墙与明亮通透的城市天际线，层次分明、不喧宾夺主。\n【布光与影调】以侧前方45度大面积柔和自然窗光作为主光，在面部形成细腻平滑的明暗立体过渡；暗部有来自室内浅色墙面的自然漫反射补光，保留下颌线阴影层次而不过暗；双眼有清晰明亮的矩形窗光眼神光，发丝边缘带轻微自然轮廓高光。整体呈干净通透的中性微暖商业影调。\n【镜头与质感】中画幅商业人像摄影风格，等效85mm f/1.8镜头拍摄，焦点精准锁定在人物双眼，由眉眼向肩部与背景平滑虚化过渡；真实还原皮肤细腻毛孔、嘴唇微纹与西装织物纤维，画面锐利自然、无任何AI塑料光泽或影楼廉价滤镜感。",
+        "negative_prompt": "融合图2人物五官，模仿图2人物面孔，迁移图2人物身份，混合两张脸，换成图2人物，双人合影，多人入镜，脸部拼接，改变图1人物年龄或肤色，改变人物身份，五官变形，网红脸，塑料感过度磨皮，不对称眼睛，斜视，模糊瞳孔，畸形手指，多指，多余肢体，颈部过长或肩部比例失调，服装穿模，衣领悬浮，文字乱码，杂乱水印，签名，边框，抠图白边，生硬黑边，光影方向矛盾，低分辨率，严重噪点，画面过曝死白，油画卡通感"
+      },
+      "available": true,
+      "asset_file_id": "4ca523c2-1c89-45c0-bbd3-7bcc1a331006"
+    },
+    {
+      "id": "4ca523c2-1c89-45c0-bbd3-7bcc1a331011",
+      "type": "portrait_style",
+      "name": "复古胶片 · 暖阳咖啡馆",
+      "params": {
+        "size": "768*1024",
+        "n": 1,
+        "prompt": "【严格多图角色分配】图1为唯一目标人物，请100%忠实保留图1人物的真实五官、脸型、年龄、发际线与肤色；图2仅作为摄影风格、布光方式、色彩基调、服装氛围与场景构图的视觉参考，严禁融合或模仿图2中任何人物的五官面孔。\n【身份保持】严格锁定参考图中人物的真实五官细节、脸型轮廓、神态气质、肤色与发型特点，保留人物原生辨识度与真实年龄感，不修饰成千篇一律的网红脸。\n【服装与造型】将人物服装替换为充满质感的美拉德复古日常穿搭：宽松微落肩的焦糖棕色粗针羊绒针织开衫，内搭柔和米白色纯棉微皱衬衫，针织纹路清晰蓬松、衣褶随姿态自然堆叠；搭配极简细框金属耳饰或复古腕表，不喧宾夺主。\n【构图与姿态】中近景半身环境人像，人物自然放松地坐在深色胡桃木咖啡馆靠窗卡座旁，身体略向桌面一侧微倾，双手自然轻搭桌沿，眼神温和望向镜头，神情松弛带有故事感，采用经典三分法构图。\n【场景与空间层次】复古文艺咖啡馆室内环境：前景角落带轻微虚化的深木桌沿与陶瓷咖啡杯轮廓；中景人物轮廓清晰；背景是大光圈柔和虚化的原木书架、旧书脊、墨绿色复古瓷砖墙、点缀着温暖低亮度钨丝吊灯的散景光斑以及木质百叶窗。\n【布光与影调】下午四点左右的金色低角度斜阳透过木质百叶窗，在人物侧脸、鼻梁、发梢与针织肩头洒下柔和的暖金色斑驳光影；室内背光侧呈现温和的青褐色暗部层次，保留丰富暗部细节不死黑。整体呈现经典柯达Portra 400彩色负片色彩科学：肤色温润健康、高光柔和不溢出、暗部略带胶片青暖过渡。\n【镜头与质感】35mm胶片电影人像质感，50mm f/1.4定焦镜头拍摄，自然细腻的胶片银盐颗粒感、轻微柔和的高光晕染，皮肤质感与针织毛绒细节真实可触，极具生活抓拍感而非生硬摆拍。",
+        "negative_prompt": "融合图2人物五官，模仿图2人物面孔，迁移图2人物身份，混合两张脸，换成图2人物，双人合影，多人入镜，脸部拼接，改变图1人物年龄或肤色，改变人物身份，五官变形，网红脸，塑料感过度磨皮，不对称眼睛，斜视，模糊瞳孔，畸形手指，多指，多余肢体，颈部过长或肩部比例失调，服装穿模，衣领悬浮，文字乱码，杂乱水印，签名，边框，抠图白边，生硬黑边，光影方向矛盾，低分辨率，严重噪点，画面过曝死白，油画卡通感"
+      },
+      "available": true,
+      "asset_file_id": "4ca523c2-1c89-45c0-bbd3-7bcc1a331007"
+    },
+    {
+      "id": "4ca523c2-1c89-45c0-bbd3-7bcc1a331012",
+      "type": "portrait_style",
+      "name": "时尚杂志 · 伦勃朗黑白",
+      "params": {
+        "size": "768*1024",
+        "n": 1,
+        "prompt": "【严格多图角色分配】图1为唯一目标人物，请100%忠实保留图1人物的真实五官、脸型、年龄、发际线与肤色；图2仅作为摄影风格、布光方式、色彩基调、服装氛围与场景构图的视觉参考，严禁融合或模仿图2中任何人物的五官面孔。\n【身份保持】严格保留参考图中人物的精确五官几何、骨骼立体感、眉眼神韵、鼻唇比例与真实肤质特征，连同自然的细纹与个人印记一并保留，绝不进行廉价美颜或五官变形。\n【服装与造型】将人物服装替换为极简建筑感纯黑色高领修身精纺针织衫外搭哑光黑色廓形西装外套，去繁就简，突出颈部线条与面庞张力，衣料呈现深邃哑光黑与细腻织物纹理，不反光、无杂乱印花与多余配饰。\n【构图与姿态】紧凑型特写至胸像半身构图，人物居中略偏视觉重心，微抬下颌、轻微侧转头颈，直视镜头，眼神深邃克制、充满安静而有力量的情绪表达，姿态舒展高级，画面留白克制有力。\n【场景与空间层次】纯色深炭灰色至纯黑色无缝手工质感影棚背景布，背景带有极其微妙的由亮到暗的椭圆形聚光衰减渐变，无任何多余道具，全部视觉注意力聚焦于人物面部光影与情绪。\n【布光与影调】经典伦勃朗棚拍布光：单盏带格栅的八角柔光箱置于人物前侧上方约45度，在背光侧脸颊形成标志性的柔和三角亮区，清晰勾勒鼻梁、颧骨与下颌骨的雕塑感；后上方辅以克制的束光筒发丝光，将深色头发与深灰背景干净分离；眼瞳中保留一颗锐利精致的眼神光。\n【镜头与质感】高对比度银盐黑白单色摄影风格，中画幅110mm f/2镜头质感，黑位扎实沉稳、白位通透不死白、中间灰阶过渡极其细腻丰富，清晰呈现睫毛、瞳孔细节、皮肤真实毛孔与微细绒毛，达到国际一线时尚杂志人物专题封面水准。",
+        "negative_prompt": "融合图2人物五官，模仿图2人物面孔，迁移图2人物身份，混合两张脸，换成图2人物，双人合影，多人入镜，脸部拼接，改变图1人物年龄或肤色，改变人物身份，五官变形，网红脸，塑料感过度磨皮，不对称眼睛，斜视，模糊瞳孔，畸形手指，多指，多余肢体，颈部过长或肩部比例失调，服装穿模，衣领悬浮，文字乱码，杂乱水印，签名，边框，抠图白边，生硬黑边，光影方向矛盾，低分辨率，严重噪点，画面过曝死白，油画卡通感"
+      },
+      "available": true,
+      "asset_file_id": "4ca523c2-1c89-45c0-bbd3-7bcc1a331008"
+    },
+    {
+      "id": "4ca523c2-1c89-45c0-bbd3-7bcc1a331013",
+      "type": "portrait_style",
+      "name": "新中式 · 古典园林",
+      "params": {
+        "size": "768*1024",
+        "n": 1,
+        "prompt": "【严格多图角色分配】图1为唯一目标人物，请100%忠实保留图1人物的真实五官、脸型、年龄、发际线与肤色；图2仅作为摄影风格、布光方式、色彩基调、服装氛围与场景构图的视觉参考，严禁融合或模仿图2中任何人物的五官面孔。\n【身份保持】严格保留参考图中人物的真实五官、脸型、年龄、肤色与自然神情，保持人物原生辨识度，不做过度苍白化或失真古装化改脸。\n【服装与造型】将人物服装替换为考究雅致的现代新中式服饰：月白色暗纹提花真丝立领斜襟盘扣上衣，外搭质地轻盈垂坠的烟青色亚麻真丝长衫罩衣，面料呈现细腻暗花织纹、温润丝绸微光泽与自然衣袂褶皱，领口盘扣精致工整，发型柔顺自然贴合现代审美。\n【构图与姿态】中近景半身人像，人物端庄而松弛地伫立于江南古典园林木质游廊花窗一侧，身姿微侧、轻望镜头，表情温婉宁静、从容雅致，画面遵循东方绘画留白美学，主体与建筑线条形成优雅的几何呼应。\n【场景与空间层次】苏州古典园林实景氛围：前景边缘点缀几片自然虚化的翠绿竹叶增强景深；中景可见温润深木色花格窗棂与雕花栏杆；远景是大幅柔和虚化的粉墙黛瓦、青砖小径、太湖石与微泛涟漪的池水倒影，静谧清雅。\n【布光与影调】清晨柔和的漫射自然天光，光线从园林天井与游廊外均匀洒入，温柔包裹人物面部，无生硬阴影，肤色通透自然；发丝与真丝肩头呈现淡雅天光高光。整体采用低饱和度中国传统水墨青绿与米白暖木色调，色彩克制高级、清丽脱俗。\n【镜头与质感】85mm f/1.4电影级人像定焦镜头，柔和的焦外空气感与层次过渡，精准保留真丝暗纹、木窗纹理、眼部神采与自然肤质，毫无影楼浓妆艳抹或廉价古风滤镜感。",
+        "negative_prompt": "融合图2人物五官，模仿图2人物面孔，迁移图2人物身份，混合两张脸，换成图2人物，双人合影，多人入镜，脸部拼接，改变图1人物年龄或肤色，改变人物身份，五官变形，网红脸，塑料感过度磨皮，不对称眼睛，斜视，模糊瞳孔，畸形手指，多指，多余肢体，颈部过长或肩部比例失调，服装穿模，衣领悬浮，文字乱码，杂乱水印，签名，边框，抠图白边，生硬黑边，光影方向矛盾，低分辨率，严重噪点，画面过曝死白，油画卡通感"
+      },
+      "available": true,
+      "asset_file_id": "4ca523c2-1c89-45c0-bbd3-7bcc1a331009"
+    },
+    {
+      "id": "5ad91aa2-e84f-45a5-aa50-dc7feba00100",
+      "type": "garment",
+      "name": "松绿棒球服",
+      "params": {
+        "garment_photo_type": "flat-lay"
+      },
+      "available": true,
+      "asset_file_id": "5ad91aa2-e84f-45a5-aa50-dc7feba00200"
+    },
+    {
+      "id": "5ad91aa2-e84f-45a5-aa50-dc7feba00101",
+      "type": "garment",
+      "name": "水洗牛仔夹克",
+      "params": {
+        "garment_photo_type": "flat-lay"
+      },
+      "available": true,
+      "asset_file_id": "5ad91aa2-e84f-45a5-aa50-dc7feba00201"
+    },
+    {
+      "id": "5ad91aa2-e84f-45a5-aa50-dc7feba00102",
+      "type": "garment",
+      "name": "奶油绞花毛衣",
+      "params": {
+        "garment_photo_type": "flat-lay"
+      },
+      "available": true,
+      "asset_file_id": "5ad91aa2-e84f-45a5-aa50-dc7feba00202"
+    },
+    {
+      "id": "5ad91aa2-e84f-45a5-aa50-dc7feba00103",
+      "type": "garment",
+      "name": "炭灰西装",
+      "params": {
+        "garment_photo_type": "flat-lay"
+      },
+      "available": true,
+      "asset_file_id": "5ad91aa2-e84f-45a5-aa50-dc7feba00203"
+    },
+    {
+      "id": "5ad91aa2-e84f-45a5-aa50-dc7feba00104",
+      "type": "garment",
+      "name": "雾紫连帽衫",
+      "params": {
+        "garment_photo_type": "flat-lay"
+      },
+      "available": true,
+      "asset_file_id": "5ad91aa2-e84f-45a5-aa50-dc7feba00204"
+    },
+    {
+      "id": "5ad91aa2-e84f-45a5-aa50-dc7feba00105",
+      "type": "garment",
+      "name": "绯红盘扣衫",
+      "params": {
+        "garment_photo_type": "flat-lay"
+      },
+      "available": true,
+      "asset_file_id": "5ad91aa2-e84f-45a5-aa50-dc7feba00205"
+    }
+  ],
+  "assets": [
+    {
+      "id": "4ca523c2-1c89-45c0-bbd3-7bcc1a331005",
+      "path": "materials/navy-shirt.png",
+      "width": 384,
+      "height": 512,
+      "source": "镜间项目原创绘制服装示意图",
+      "usage": "课程演示与联调",
+      "png_base64": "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"
+    },
+    {
+      "id": "4ca523c2-1c89-45c0-bbd3-7bcc1a331006",
+      "path": "materials/style1_business_window.jpg",
+      "source_file": "assets/materials/style1_business_window.jpg",
+      "mime_type": "image/jpeg",
+      "width": 683,
+      "height": 1024,
+      "source": "Pexels",
+      "source_photo_id": 8297146,
+      "author": "Mikhail Nilov",
+      "source_url": "https://www.pexels.com/photo/a-woman-standing-in-the-office-8297146/",
+      "license": "Pexels License",
+      "license_url": "https://www.pexels.com/license/",
+      "usage": "内置摄影风格参考；仅参考布光、色彩、服装氛围和构图，不迁移参考人物身份。"
+    },
+    {
+      "id": "4ca523c2-1c89-45c0-bbd3-7bcc1a331007",
+      "path": "materials/style2_vintage_cafe.jpg",
+      "source_file": "assets/materials/style2_vintage_cafe.jpg",
+      "mime_type": "image/jpeg",
+      "width": 683,
+      "height": 1024,
+      "source": "Pexels",
+      "source_photo_id": 15566241,
+      "author": "Juliano Astc",
+      "source_url": "https://www.pexels.com/photo/smiling-elegant-brunette-sitting-at-wooden-table-in-cafe-15566241/",
+      "license": "Pexels License",
+      "license_url": "https://www.pexels.com/license/",
+      "usage": "内置摄影风格参考；仅参考布光、色彩、服装氛围和构图，不迁移参考人物身份。"
+    },
+    {
+      "id": "4ca523c2-1c89-45c0-bbd3-7bcc1a331008",
+      "path": "materials/style3_bw_studio.jpg",
+      "source_file": "assets/materials/style3_bw_studio.jpg",
+      "mime_type": "image/jpeg",
+      "width": 683,
+      "height": 1024,
+      "source": "Pexels",
+      "source_photo_id": 7895511,
+      "author": "Inna Mykytas",
+      "source_url": "https://www.pexels.com/photo/woman-in-a-black-and-white-photo-7895511/",
+      "license": "Pexels License",
+      "license_url": "https://www.pexels.com/license/",
+      "usage": "内置摄影风格参考；仅参考布光、色彩、服装氛围和构图，不迁移参考人物身份。"
+    },
+    {
+      "id": "4ca523c2-1c89-45c0-bbd3-7bcc1a331009",
+      "path": "materials/style4_chinese_garden.jpg",
+      "source_file": "assets/materials/style4_chinese_garden.jpg",
+      "mime_type": "image/jpeg",
+      "width": 768,
+      "height": 1024,
+      "source": "Pexels",
+      "source_photo_id": 33949608,
+      "author": "TBD Tuyên",
+      "source_url": "https://www.pexels.com/photo/woman-in-traditional-hanfu-in-a-garden-setting-33949608/",
+      "license": "Pexels License",
+      "license_url": "https://www.pexels.com/license/",
+      "usage": "内置摄影风格参考；仅参考布光、色彩、服装氛围和构图，不迁移参考人物身份。"
+    },
+    {
+      "id": "5ad91aa2-e84f-45a5-aa50-dc7feba00200",
+      "path": "materials/tryon-varsity.png",
+      "source_file": "assets/materials/tryon-varsity.png",
+      "mime_type": "image/png",
+      "width": 1254,
+      "height": 1254,
+      "source": "AI 生成的原创服装平铺图",
+      "usage": "虚拟试穿示例"
+    },
+    {
+      "id": "5ad91aa2-e84f-45a5-aa50-dc7feba00201",
+      "path": "materials/tryon-denim.png",
+      "source_file": "assets/materials/tryon-denim.png",
+      "mime_type": "image/png",
+      "width": 1254,
+      "height": 1254,
+      "source": "AI 生成的原创服装平铺图",
+      "usage": "虚拟试穿示例"
+    },
+    {
+      "id": "5ad91aa2-e84f-45a5-aa50-dc7feba00202",
+      "path": "materials/tryon-knit.png",
+      "source_file": "assets/materials/tryon-knit.png",
+      "mime_type": "image/png",
+      "width": 1254,
+      "height": 1254,
+      "source": "AI 生成的原创服装平铺图",
+      "usage": "虚拟试穿示例"
+    },
+    {
+      "id": "5ad91aa2-e84f-45a5-aa50-dc7feba00203",
+      "path": "materials/tryon-blazer.png",
+      "source_file": "assets/materials/tryon-blazer.png",
+      "mime_type": "image/png",
+      "width": 1254,
+      "height": 1254,
+      "source": "AI 生成的原创服装平铺图",
+      "usage": "虚拟试穿示例"
+    },
+    {
+      "id": "5ad91aa2-e84f-45a5-aa50-dc7feba00204",
+      "path": "materials/tryon-hoodie.png",
+      "source_file": "assets/materials/tryon-hoodie.png",
+      "mime_type": "image/png",
+      "width": 1254,
+      "height": 1254,
+      "source": "AI 生成的原创服装平铺图",
+      "usage": "虚拟试穿示例"
+    },
+    {
+      "id": "5ad91aa2-e84f-45a5-aa50-dc7feba00205",
+      "path": "materials/tryon-tang.png",
+      "source_file": "assets/materials/tryon-tang.png",
+      "mime_type": "image/png",
+      "width": 1254,
+      "height": 1254,
+      "source": "AI 生成的原创服装平铺图",
+      "usage": "虚拟试穿示例"
+    }
+  ]
+}
