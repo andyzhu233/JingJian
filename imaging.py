@@ -6,22 +6,52 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 from PIL import Image, ImageOps, ImageDraw
+from id_layout import compose
+from id_light import correct_lighting
+from id_pose import analyze_pose
 
 MODELS = Path(__file__).resolve().parent / "models"
 cv2.setNumThreads(2)
 DETECTION_LOCK = Lock()
+
+class FaceBox(list):
+    """Keep the four box coordinates usable by studio mode alongside YuNet landmarks."""
+    def __init__(self, bounds, landmarks):
+        super().__init__(bounds)
+        self.landmarks = landmarks
+
+class FaceNotFound(ValueError):
+    """Distinguish no detection from multiple people or an invalid photo."""
 
 @lru_cache(1)
 def face_detector():
     model = np.frombuffer((MODELS/"yunet.onnx").read_bytes(),dtype=np.uint8)
     return cv2.FaceDetectorYN.create("onnx",model,np.array([],dtype=np.uint8),(320,320),.86,.3,20)
 
-def load_photo(data):
+def load_photo(data, *, retry_dark=False):
     with Image.open(BytesIO(data)) as raw:
         if raw.format not in ("JPEG","PNG") or max(raw.size)>8000 or raw.width*raw.height>24000000:
             raise ValueError("请选择 2400 万像素以内的 JPG 或 PNG。")
         photo = ImageOps.exif_transpose(raw).convert("RGB")
     photo.thumbnail((1280,1280), Image.Resampling.LANCZOS)
+    try:
+        return photo,locate_face(photo)
+    except FaceNotFound:
+        if not retry_dark:
+            raise
+        # Try the detector once on a lighter copy of a very dim frame. Keep
+        # the original for all subsequent steps, including exposure metering.
+        thumbnail = photo.resize((64, 64), Image.Resampling.BILINEAR).convert("L")
+        if np.percentile(np.asarray(thumbnail), 90) > 80:
+            raise
+        curve = np.rint(255 * np.sqrt(np.arange(256) / 255)).astype(np.uint8)
+        lifted = cv2.LUT(np.asarray(photo), curve)
+        try:
+            return photo,locate_face(Image.fromarray(lifted))
+        except FaceNotFound:
+            raise ValueError("画面过暗，无法定位人脸。请面向光源，确保双眼清晰后重拍。") from None
+
+def locate_face(photo):
     scale=min(1,960/max(photo.size))
     reduced=photo.resize(tuple(round(n*scale) for n in photo.size)) if scale<1 else photo
     pixels=cv2.cvtColor(np.asarray(reduced),cv2.COLOR_RGB2BGR)
@@ -31,12 +61,14 @@ def load_photo(data):
         _,regions=net.detect(pixels)
     faces=[] if regions is None else [box for box in regions if min(box[2],box[3])>=34]
     if not faces:
-        raise ValueError("未能定位人脸，请裁出头肩区域后再试。")
+        raise FaceNotFound("未能定位人脸，请正对镜头重拍，或裁出清晰的头肩区域后再试。")
     if len(faces)>1:
         raise ValueError("检测到多张人脸，请先裁出要制作的那个人。")
     x,y,w,h=(float(n)/scale for n in faces[0][:4])
     x0,y0=max(0,round(x)),max(0,round(y))
-    return photo,[x0,y0,min(photo.width,round(x+w))-x0,min(photo.height,round(y+h))-y0]
+    bounds=[x0,y0,min(photo.width,round(x+w))-x0,min(photo.height,round(y+h))-y0]
+    landmarks=faces[0][4:14].reshape(5,2).astype(np.float32)/scale
+    return FaceBox(bounds,landmarks)
 
 @lru_cache(1)
 def matting():
@@ -68,15 +100,33 @@ def cutout(photo):
     return Image.fromarray(foreground), Image.fromarray(mask)
 
 def id_photo(photo,face,opt):
-    person,mask=cutout(photo)
-    merged=Image.composite(person,Image.new("RGB",photo.size,opt["color"]),mask)
-    w,h=opt["w"],opt["h"]
-    x,y,fw,fh=face
-    ch=fh*2.7/opt["zoom"]
-    cw=ch*w/h
-    left=x+fw/2-cw/2+opt["x"]*cw
-    top=y+fh*.45-ch*.39+opt["y"]*ch
-    return merged.transform((w,h),Image.Transform.EXTENT,(left,top,left+cw,top+ch),Image.Resampling.BICUBIC,fillcolor=opt["color"])
+    pose = analyze_pose(photo,face)
+    _,mask = cutout(photo)
+    corrected, warning = photo, None
+    strength = opt.get("lighting_strength", 100)
+    if opt.get("lighting", "auto") == "auto" and strength:
+        corrected, warning = correct_lighting(photo, mask, pose, face[3], strength)
+    result = compose(corrected, mask, pose, face[3], opt, parts_source=photo)
+    if warning:
+        result.info["framing_warning"] = result.info.get("framing_warning", "") + warning
+    return result
+
+def lighting_preview(data):
+    """Return three matched face crops for interactive fill-light preview."""
+    photo, face = load_photo(data, retry_dark=True)
+    pose = analyze_pose(photo, face)
+    _, mask = cutout(photo)
+    size = 320
+    matrix = cv2.getRotationMatrix2D(pose.eyes, pose.angle, size / (face[3] * 1.42))
+    matrix[:, 2] += np.subtract((size * .5, size * .42), pose.eyes)
+    crops = []
+    for strength in (0, 100, 200):
+        corrected, _ = correct_lighting(photo, mask, pose, face[3], strength)
+        crops.append(cv2.warpAffine(np.asarray(corrected), matrix, (size, size),
+                                    flags=cv2.INTER_LINEAR, borderValue=(237, 242, 243)))
+    stream = BytesIO()
+    Image.fromarray(np.hstack(crops)).save(stream, format="PNG", compress_level=2)
+    return stream.getvalue()
 
 @lru_cache(3)
 def style_model(key):

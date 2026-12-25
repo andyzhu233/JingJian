@@ -69,6 +69,7 @@ hf-cache/
 !/models/candy.onnx
 !/models/mosaic.onnx
 !/models/rvm_mobilenetv3_fp32.onnx
+!/models/selfie_multiclass_256x256.onnx
 !/models/studio-relight.json
 !/models/studio-relight.npz
 !/models/yunet.onnx

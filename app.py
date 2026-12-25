@@ -9,7 +9,7 @@ from flask import Flask, request, session, jsonify, abort, send_file
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.exceptions import HTTPException
 from itsdangerous import URLSafeTimedSerializer,BadSignature
-from imaging import load_photo,id_photo,portrait,jpg
+from imaging import load_photo,id_photo,lighting_preview,portrait,jpg
 from local_studio import make_studio, model_ready
 from PIL import ImageOps
 
@@ -22,6 +22,7 @@ app.config.update(SECRET_KEY=secret.read_bytes(),MAX_CONTENT_LENGTH=11*1024*1024
 sign=URLSafeTimedSerializer(app.secret_key,salt="photo")
 pool=ThreadPoolExecutor(max_workers=1)
 studio_pool=ThreadPoolExecutor(max_workers=1)
+preview_lock=threading.Lock()
 @contextmanager
 def db():
     c=sqlite3.connect(DATA/"studio.sqlite",timeout=20)
@@ -115,35 +116,81 @@ def monitor():
 
 def run_job(jid):
     with db() as c:
+        c.execute("begin immediate")
         row=c.execute("select * from jobs where id=? and state='排队中'",(jid,)).fetchone()
         if not row:return
         c.execute("update jobs set state='处理中' where id=?",(jid,))
+    # A photo may be deleted while its portrait is being rendered. SQLite can
+    # reuse the numeric ID, so publish only to this exact in-progress job.
+    task = (jid, row["owner"], row["created"])
     try:
-        photo,face=load_photo(row["source"]); opt=json.loads(row["opts"])
+        opt=json.loads(row["opts"])
+        # Match preview detection at all strengths. The lighter copy is used
+        # only to recover landmarks, never as the source of the rendered RGB.
+        photo,face=load_photo(row["source"], retry_dark=row["kind"] == "id")
         results=[]
+        stored_opts=row["opts"]
         if row["kind"]=="cloud":
             studio=make_studio(photo,face,background=opt["background"])
             small=ImageOps.fit(studio,(295,413),centering=(0.5,0.35))
             results=[("AI 棚拍胸像",jpg(studio),1),("一寸棚拍照",jpg(small),1)]
         elif row["kind"]=="id":
-            results.append(("证件照",jpg(id_photo(photo,face,opt),opt["kb"]),1))
+            title = {"tie":"证件照 · 领带西装合成", "blazer":"证件照 · 敞领西装合成"}.get(opt.get("outfit"), "证件照")
+            if "lighting" in opt:
+                strength = opt.get("lighting_strength", 100) if opt["lighting"] == "auto" else 0
+                title += f" · 补光 {strength}%" if strength else " · 原光"
+            rendered=id_photo(photo,face,opt)
+            warning=rendered.info.get("framing_warning")
+            if isinstance(warning,str) and warning:
+                stored_opts=json.dumps({**opt,"framing_warning":warning})
+            results.append((title,jpg(rendered,opt["kb"]),1))
         else:
             for key,title in opt["styles"]:results.append((title,jpg(portrait(photo,key)),0))
         with db() as c:
-            if not c.execute("update jobs set state='完成',source=NULL where id=?",(jid,)).rowcount:return
+            if not c.execute("update jobs set state='完成',source=NULL,opts=? where id=? and owner=? and created=? and state='处理中'",(stored_opts,*task)).rowcount:return
             c.executemany("insert into works(job,title,picture,saved) values(?,?,?,?)",[(jid,*item) for item in results])
     except Exception as e:
         logging.exception("job %d",jid)
-        with db() as c:c.execute("update jobs set state='失败',error=? where id=?",(str(e) if isinstance(e,ValueError) else "图片无法处理，请检查文件或模型。",jid))
-@app.post("/api/jobs")
-def submit():
+        message = str(e) if isinstance(e,ValueError) else "图片无法处理，请检查文件或模型。"
+        with db() as c:
+            c.execute("update jobs set state='失败',error=? where id=? and owner=? and created=? and state='处理中'", (message, *task))
+def require_photo_consent():
     if request.form.get("consent")!="yes":abort(400,"请确认照片使用授权")
-    kind=request.form.get("kind")
-    if kind not in ("id","pair","cloud"):abort(400,"无效的任务类型")
+
+def read_uploaded_photo():
     photo=request.files.get("photo")
     if not photo:abort(400,"请选择照片")
     data=photo.read(10*1024*1024+1)
     if not data or len(data)>10*1024*1024:abort(400,"照片须在 10 MB 内")
+    return data
+
+@app.post("/api/id-light-preview")
+def preview_id_light():
+    if not preview_lock.acquire(blocking=False):
+        abort(429,"正在生成补光预览，请稍后再试")
+    try:
+        require_photo_consent()
+        data=read_uploaded_photo()
+        with db() as c:
+            if not c.execute("select 1 from templates where id='id' and active=1").fetchone():
+                abort(409,"证件照模板已下架")
+        try:
+            png=lighting_preview(data)
+        except ValueError as e:
+            abort(400,str(e))
+        except Exception:
+            logging.exception("ID lighting preview failed")
+            abort(500,"无法生成补光预览，请稍后再试")
+        return app.response_class(png,mimetype="image/png")
+    finally:
+        preview_lock.release()
+
+@app.post("/api/jobs")
+def submit():
+    require_photo_consent()
+    kind=request.form.get("kind")
+    if kind not in ("id","pair","cloud"):abort(400,"无效的任务类型")
+    data=read_uploaded_photo()
     with db() as c:
         c.execute("begin immediate")
         active={r["id"]:r["title"] for r in c.execute("select * from templates where active=1")}
@@ -159,8 +206,24 @@ def submit():
                 opt={k:int(request.form[k]) for k in ("w","h","kb")}
                 opt.update({k:float(request.form[k]) for k in ("zoom","x","y")})
                 opt["color"]=request.form["color"]
+                opt["lighting"]=request.form.get("lighting","auto")
+                if opt["lighting"] not in ("auto","off"):
+                    abort(400,"无效的光线校正选项")
+                if opt["lighting"] == "auto":
+                    strength=request.form.get("lighting_strength","100")
+                    if not re.fullmatch(r"[0-9]{1,3}",strength) or int(strength)>200:
+                        abort(400,"补光强度须为 0–200 的整数")
+                    opt["lighting_strength"]=int(strength)
+                opt["outfit"]=request.form.get("outfit","original")
+                if opt["outfit"] not in ("original","tie","blazer"):
+                    raise ValueError()
+                if opt["outfit"] != "original":
+                    opt["collar_y"]=float(request.form.get("collar_y",0))
+                    opt["outfit_scale"]=float(request.form.get("outfit_scale",1))
+                    if not (-.20<=opt["collar_y"]<=.20 and .8<=opt["outfit_scale"]<=1.2):
+                        raise ValueError()
                 if not (100<=opt["w"]<=1200 and 100<=opt["h"]<=1600 and 0<=opt["kb"]<=2048 and .65<=opt["zoom"]<=1.8 and all(-.5<=opt[k]<=.5 for k in ("x","y")) and opt["color"] in ("#ffffff","#438edb","#cd3544")):raise ValueError()
-            except (KeyError,ValueError):abort(400,"裁剪或输出规格无效")
+            except (KeyError,ValueError):abort(400,"服装、裁剪或输出规格无效")
         else:
             if not all(k in active for k in ("candy","mosaic")):abort(409,"双风格需要两个已上架的写真模板")
             opt={"styles":[(k,active[k]) for k in ("candy","mosaic")]}
@@ -172,8 +235,12 @@ def submit():
 def jobs():
     with db() as c:
         result=[]
-        for r in c.execute("select id,kind,state,error,created,retries from jobs where owner=? and created>=? order by id desc",(session["id"],time.time()-7*86400)):
+        for r in c.execute("select id,kind,state,error,created,retries,opts from jobs where owner=? and created>=? order by id desc",(session["id"],time.time()-7*86400)):
             j=dict(r);j["works"]=[]
+            opts=j.pop("opts")
+            if j["kind"]=="id" and j["state"]=="完成":
+                warning=json.loads(opts or "{}").get("framing_warning")
+                if warning:j["framing_warning"]=warning
             for out in c.execute("select id,title,saved from works where job=?",(r["id"],)):
                 item=dict(out);item["url"]="/api/image/"+sign.dumps([session["id"],out["id"]]);j["works"].append(item)
             result.append(j)

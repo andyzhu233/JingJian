@@ -5,9 +5,55 @@
 <section id="studio" hidden><nav><button data-tab="make">制作台</button><button data-tab="library">我的作品</button><button data-tab="manage" id="adminTab" hidden>模板管理</button></nav>
 <section id="make"><div class="headline"><h1>制作台</h1><p>上传一张正面人像，选择成片方式。</p></div>
 <div class="desk"><form id="create" class="paper"><div class="switch"><label><input type="radio" name="kind" value="id" checked> 证件照</label><label><input type="radio" name="kind" value="pair"> 双风格写真</label><label><input type="radio" name="kind" value="cloud"> 本地 AI 棚拍照</label></div><label>原片<input id="photo" type="file" accept="image/jpeg,image/png"></label><button id="sample" type="button" class="link">使用演示人像</button>
+<label class="consent"><input name="consent" type="checkbox" value="yes" required> 我有权使用此照片。作品保存 7 天，可提前删除。</label>
 <div id="idOptions"><div class="line"><label>规格<select id="size"><option value="295,413">一寸 · 295 × 413</option><option value="413,579">二寸 · 413 × 579</option><option value="custom">自定义</option></select></label><label>底色<select name="color"><option value="#ffffff">白色</option><option value="#438edb">蓝色</option><option value="#cd3544">红色</option></select></label></div><div class="line"><label>宽度 px<input name="w" type="number" value="295" min="100" max="1200" required readonly></label><label>高度 px<input name="h" type="number" value="413" min="100" max="1600" required readonly></label></div>
+<label class="lighting">光线校正
+  <select name="lighting">
+    <option value="auto">自动补光</option>
+    <option value="off">保留原光</option>
+  </select>
+</label>
+<div id="lightingAdjust">
+  <div class="lighting-level">
+    <label for="lightingStrength">补光强度</label>
+    <output id="lightingValue" for="lightingStrength">100%</output>
+    <button type="button" id="resetLighting" class="link" aria-label="恢复默认补光强度">恢复默认</button>
+  </div>
+  <input id="lightingStrength" name="lighting_strength" type="range" min="0" max="200" step="5" value="100" aria-describedby="lightingHint">
+  <div class="light-scale" aria-hidden="true"><span>0% 原光</span><span>100% 自动</span><span>200% 增强</span></div>
+  <div class="light-actions">
+    <button type="button" class="secondary" id="showLightingPreview" aria-controls="lightComparison" aria-expanded="false">预览补光</button>
+    <span id="lightingHint">拖动对比脸部明暗，预览不保存。</span>
+  </div>
+  <div id="lightComparison" hidden>
+    <figure><canvas id="beforeLight" role="img" aria-label="原光下的脸部"></canvas><figcaption>原光</figcaption></figure>
+    <figure><canvas id="afterLight" role="img" aria-label="当前补光效果"></canvas><figcaption id="lightCaption"></figcaption></figure>
+  </div>
+</div>
+<fieldset id="outfits">
+  <legend>服装</legend>
+  <div class="outfit-grid">
+    <label><img src="/static/suits/tie.png" alt=""><span><input type="radio" name="outfit" value="tie" checked>领带西装</span></label>
+    <label><img src="/static/suits/blazer.png" alt=""><span><input type="radio" name="outfit" value="blazer">敞领西装</span></label>
+    <label>
+      <svg viewBox="0 0 64 56" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
+        <path d="M24 9c2 9 14 9 16 0l8 3 10 12-9 7-4-5v23H19V26l-4 5-9-7 10-12Z"/>
+      </svg>
+      <span><input type="radio" name="outfit" value="original">保留原衣</span>
+    </label>
+  </div>
+  <p>自动扶正轻微歪头，明显侧脸请重拍。<span id="suitNote">西装由模板合成，下载前请检查领口。</span></p>
+  <details id="suitAdjust">
+    <summary>西装微调</summary>
+    <label for="collarY">领口位置（按脸高）<output id="collarValue" for="collarY"></output></label>
+    <input id="collarY" name="collar_y" type="range" min="-.20" max=".20" step=".01" value="0">
+    <label for="outfitScale">西装大小<output id="scaleValue" for="outfitScale"></output></label>
+    <input id="outfitScale" name="outfit_scale" type="range" min=".8" max="1.2" step=".01" value="1">
+    <div class="adjust-actions"><small>调整后请重新制作查看效果。</small><button type="button" id="resetSuit" class="link">恢复默认</button></div>
+  </details>
+</fieldset>
 <details><summary>裁剪与文件大小</summary><label>放大<input name="zoom" type="range" min=".65" max="1.8" step=".05" value="1"></label><label>裁剪框水平位置<input name="x" type="range" min="-.5" max=".5" step=".025" value="0"></label><label>裁剪框垂直位置<input name="y" type="range" min="-.5" max=".5" step=".025" value="0"></label><label>JPG 上限<select name="kb"><option value="0">不限</option><option value="100">100 KB</option><option value="50">50 KB</option><option value="20">20 KB</option></select></label></details></div>
-<div id="cloudOptions" hidden><label>棚拍底色<select name="studio_bg"><option value="blue">影棚蓝</option><option value="white">纯白</option></select></label><p>用本机训练的模型校正人像曝光、偏色和侧光，再换底并导出一寸版。</p></div><p id="pairInfo" hidden>同时生成糖彩画布与琉璃镶嵌两张人像，可并排对照并收藏。</p><label class="consent"><input name="consent" type="checkbox" value="yes" required> 我有权使用此照片。作品保存 7 天，可提前删除。</label><button id="generate">制作证件照</button></form>
+<div id="cloudOptions" hidden><label>棚拍底色<select name="studio_bg"><option value="blue">影棚蓝</option><option value="white">纯白</option></select></label><p>用本机训练的模型校正人像曝光、偏色和侧光，再换底并导出一寸版。</p></div><p id="pairInfo" hidden>同时生成糖彩画布与琉璃镶嵌两张人像，可并排对照并收藏。</p><button id="generate">制作证件照</button></form>
 <div class="preview"><div class="mat"><img id="original" src="/static/sample.jpg" alt="原片预览"></div><div id="caption">示例原片 · 请上传或选用演示人像</div></div></div><div id="latest"></div></section>
 <section id="library" hidden><h1>我的作品</h1><div id="saved"></div><h2>任务记录</h2><div id="history"></div></section>
 <section id="manage" hidden><h1>模板管理</h1><div id="templates"></div><h2>运行记录</h2><div id="monitor"></div></section>
