@@ -485,6 +485,7 @@ async function loadProfile(){
  recent.querySelectorAll('button').forEach((btn,i)=>btn.onclick=()=>detail('works',works[i],openProfile))
 }
 function render(){
+ resetPreview()
  rev++
  route=location.hash.slice(1).split('/')[0]
  const studio=Object.hasOwn(modes,route),library=['works','photos','jobs'].includes(route)
@@ -555,6 +556,93 @@ function setup(){
  selectPhoto(person)
  if($('#cost'))refreshBudget()
 }
+let previewTimer,previewURL,previewVersion=0,previewBusy=false
+function resetPreview(){
+ clearTimeout(previewTimer)
+ previewVersion++
+ if(previewURL)URL.revokeObjectURL(previewURL)
+ previewURL=null
+ $('#idPreview').hidden=true
+ $('#idPreview').removeAttribute('src')
+ $('#previewHint').textContent=''
+ $('#source').hidden=!person
+}
+function idParameters(){
+ const params={width:+$('#width').value,height:+$('#height').value,dpi:+$('#dpi').value,background:$('#bg').value,max_file_kb:+$('#kb').value||null,export_transparent:$('#alpha').checked,generate_print_layout:$('#print').checked}
+ if($('#framing').checked){
+  params.export_transparent=false
+  params.studio={outfit:$('#formal').value}
+  for(const input of document.querySelectorAll('#framingPanel input[data-opt]'))params.studio[input.dataset.opt]=+input.value
+ }
+ return params
+}
+function schedulePreview(){
+ const on=route==='id_photo'&&$('#framing')?.checked
+ if(!on||!person||!session.user||caps.id_photo?.mock){resetPreview();return}
+ const ticket=++previewVersion
+ clearTimeout(previewTimer)
+ $('#previewHint').textContent='正在更新构图…'
+ const hint=$('#previewHint')
+ async function refresh(){
+  if(ticket!==previewVersion)return
+  if(previewBusy){previewTimer=setTimeout(refresh,150);return}
+  previewBusy=true
+  try{
+   const response=await fetch('/api/v1/jobs/id-preview?photo_id='+encodeURIComponent(person.id),{
+    method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrf_token},body:JSON.stringify(idParameters())
+   })
+   if(!response.ok)throw Error((await response.json()).error?.message||'预览失败')
+   const blob=await response.blob()
+   if(ticket!==previewVersion)return
+   if(previewURL)URL.revokeObjectURL(previewURL)
+   $('#idPreview').src=previewURL=URL.createObjectURL(blob)
+   $('#idPreview').hidden=false
+   $('#source').hidden=true
+   hint.textContent=JSON.parse(response.headers.get('X-Framing-Warning')||'""')||'智能构图预览 · 本地处理'
+  }catch(err){
+   if(ticket!==previewVersion)return
+   resetPreview()
+   hint.textContent=err.message
+  }finally{previewBusy=false}
+ }
+ previewTimer=setTimeout(refresh,360)
+}
+function framingOptions(){
+ const range=(key,name,min,max,step,value)=>`<label>${name}<output>${value}</output><input type="range" data-opt="${key}" value="${value}" min="${min}" max="${max}" step="${step}"></label>`
+ $('#settings').insertAdjacentHTML('beforeend',`<div class="framing">
+ <label><input id="framing" type="checkbox">智能扶正与头肩构图</label>
+ <div id="framingPanel" hidden>
+ <small>自动预览合成效果。需要透明底时请关闭智能构图。</small>
+ <label>证件照服装<select id="formal"><option value="original">保留原衣</option><option value="tie">领带西装</option><option value="blazer">敞领西装</option></select></label>
+ ${range('lighting_strength','补光强度',0,200,5,100)}
+ <details><summary>微调构图与正装</summary>
+ ${range('zoom','人像缩放',.65,1.8,.05,1)}
+ ${range('x','水平位置',-.5,.5,.01,0)}
+ ${range('y','垂直位置',-.5,.5,.01,0)}
+ <div id="suitFit" hidden>${range('collar_y','衣领高度',-.2,.2,.01,0)}${range('outfit_scale','正装大小',.8,1.2,.01,1)}</div>
+ </details></div></div>`)
+ const alpha=$('#alpha')
+ let savedAlpha=alpha.checked
+ function update(){
+  const enabled=$('#framing').checked
+  if(enabled&&!alpha.disabled)savedAlpha=alpha.checked
+  if(!enabled&&alpha.disabled)alpha.checked=savedAlpha
+  if(enabled)alpha.checked=false
+  alpha.disabled=enabled
+  $('#framingPanel').hidden=!enabled
+  $('#suitFit').hidden=$('#formal').value==='original'
+  schedulePreview()
+ }
+ $('#framing').onchange=update
+ $('#formal').onchange=update
+ for(const input of document.querySelectorAll('[data-opt]'))input.oninput=()=>{
+  input.previousElementSibling.value=input.value
+  schedulePreview()
+ }
+ for(const id of ['#width','#height','#bg'])$(id).addEventListener('input',schedulePreview)
+ $('.options').addEventListener('change',schedulePreview)
+ for(const b of document.querySelectorAll('[data-color]'))b.addEventListener('click',schedulePreview)
+}
 function idOptions(){
  const colors={'蓝底':'#438edb','白底':'#ffffff','红底':'#ce3437','浅蓝':'#a4d6fa','浅灰':'#dedede'}
  $('#settings').innerHTML=`<label>照片规格</label><div class="options">${['一寸','二寸','自定义'].map((s,i)=>`<label><input type="radio" name="preset" value="${i}" ${i?'':'checked'}><span>${s}</span></label>`).join('')}</div>
@@ -572,6 +660,7 @@ function idOptions(){
  document.querySelectorAll('[data-color]').forEach(b=>b.onclick=()=>{$('#bg').value=b.dataset.color;mark()})
  $('#bg').oninput=mark
  mark()
+ framingOptions()
  const presets=templates.filter(t=>t.type==='id_photo')
  if(!presets.length)return
  $('#settings').insertAdjacentHTML('afterbegin',`<label>证件照模板<select id="idTemplate"><option value="">手动设置规格</option>
@@ -588,7 +677,8 @@ function idOptions(){
   $('#width').value=p.width||295;$('#height').value=p.height||413
   $('#dpi').value=p.dpi||300;$('#kb').value=p.max_file_kb||''
   $('#bg').value=p.background||'#438edb'
-  $('#alpha').checked=p.export_transparent??true
+  if(!$('#framing').checked)$('#alpha').checked=p.export_transparent??true
+   schedulePreview()
   $('#print').checked=p.generate_print_layout??false
   $('#presetSample').innerHTML=t.preview_url?`<img src="${esc(t.preview_url)}" alt="证件照示例"><small>规格示例</small>`:''
   mark()
@@ -772,6 +862,8 @@ function syncSubmit(){
 }
 function selectPhoto(p){
  person=p
+ resetPreview()
+ schedulePreview()
  resetConsent()
  syncSubmit()
  $('#drop').hidden=!!p
@@ -817,7 +909,7 @@ form.onsubmit=async e=>{
  try{
   if(route==='id_photo'){
    request.template_id=$('#idTemplate')?.value||null
-   request.params={width:+$('#width').value,height:+$('#height').value,dpi:+$('#dpi').value,background:$('#bg').value,max_file_kb:+$('#kb').value||null,export_transparent:$('#alpha').checked,generate_print_layout:$('#print').checked}
+   request.params=idParameters()
   }else{
    request.template_id=$('#template').value||null
    if(route==='portrait'){

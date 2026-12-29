@@ -1059,3 +1059,22 @@ def test_billing_day_and_official_pagination(config):
         failed = c.get(API + "/billing/official")
         assert "secret-error" not in failed.text and failed.json()["status"] == "error"
         assert failed.json()["days"][-1]["amount"] is None
+
+
+def test_studio_preview_auth_and_limits(config, monkeypatch):
+    from app import studio_bridge
+    monkeypatch.setattr(studio_bridge, "preview", lambda data, params: (b"preview", ""))
+    with TestClient(create_app(config)) as c:
+        account(c, "studio-a")
+        pid = upload(c)["id"]
+        url = API + "/jobs/id-preview?photo_id=" + pid
+        args = {"studio": {"outfit": "tie"}, "export_transparent": False}
+        response = c.post(url, json=args)
+        assert response.content == b"preview"
+        assert "no-store" in response.headers["cache-control"]
+        assert c.post(url, json={**args, "width": 2000}).status_code == 422
+        assert c.post(url, json={**args, "export_transparent": True}).status_code == 422
+        assert c.post(url, json={**args, "studio": {"lighting_strength": 201}}).status_code == 422
+        assert c.get(API + "/jobs").json()["total"] == 0
+        account(c, "studio-b")
+        assert c.post(url, json=args).status_code == 404

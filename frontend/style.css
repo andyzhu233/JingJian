@@ -295,3 +295,14 @@ dialog.profile{width:min(470px,94vw);border:0;padding:0;--gutter:28px}
 .garments button:last-child{border-style:dashed}
 .outfit-zoom{margin-top:10px}
 @media(max-width:415px){.garments{grid-template-columns:repeat(3,minmax(0,1fr))}}
+
+#idPreview{display:block;max-width:100%;max-height:480px;object-fit:contain;border-radius:12px}
+#previewHint:empty,#idPreview[hidden]{display:none}
+#previewHint{color:var(--teal);line-height:1.6}
+.framing{border-radius:14px;background:var(--wash);padding:13px 16px;margin:0 0 16px}
+.framing label{margin:0}
+.framing small{display:block;color:var(--muted);line-height:1.55;margin:8px 0}
+#framingPanel label{margin-top:12px}
+.framing input[type=range]{padding:0;accent-color:var(--teal)}
+.framing output{float:right;color:var(--teal);font-variant-numeric:tabular-nums}
+.framing summary{font-size:.9rem;margin-top:10px;color:var(--teal);cursor:pointer}

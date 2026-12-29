@@ -512,6 +512,53 @@
         }
       }
     },
+    "/api/v1/jobs/id-preview": {
+      "post": {
+        "summary": "Id Preview",
+        "operationId": "id_preview_api_v1_jobs_id_preview_post",
+        "parameters": [
+          {
+            "name": "photo_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Photo Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IDParams"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/jobs/budget": {
       "get": {
         "summary": "Budget",
@@ -2150,6 +2197,72 @@
         "type": "object",
         "title": "HTTPValidationError"
       },
+      "IDParams": {
+        "properties": {
+          "studio": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StudioOptions"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "width": {
+            "type": "integer",
+            "maximum": 8000.0,
+            "minimum": 1.0,
+            "title": "Width",
+            "default": 295
+          },
+          "height": {
+            "type": "integer",
+            "maximum": 8000.0,
+            "minimum": 1.0,
+            "title": "Height",
+            "default": 413
+          },
+          "dpi": {
+            "type": "integer",
+            "maximum": 1200.0,
+            "minimum": 1.0,
+            "title": "Dpi",
+            "default": 300
+          },
+          "background": {
+            "type": "string",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "title": "Background",
+            "default": "#438EDB"
+          },
+          "max_file_kb": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max File Kb"
+          },
+          "export_transparent": {
+            "type": "boolean",
+            "title": "Export Transparent",
+            "default": true
+          },
+          "generate_print_layout": {
+            "type": "boolean",
+            "title": "Generate Print Layout",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "IDParams"
+      },
       "Input": {
         "properties": {
           "role": {
@@ -2298,6 +2411,65 @@
           "expected_version"
         ],
         "title": "RestoreRequest"
+      },
+      "StudioOptions": {
+        "properties": {
+          "outfit": {
+            "type": "string",
+            "enum": [
+              "original",
+              "tie",
+              "blazer"
+            ],
+            "title": "Outfit",
+            "default": "original"
+          },
+          "lighting_strength": {
+            "type": "integer",
+            "maximum": 200.0,
+            "minimum": 0.0,
+            "title": "Lighting Strength",
+            "default": 100
+          },
+          "zoom": {
+            "type": "number",
+            "maximum": 1.8,
+            "minimum": 0.65,
+            "title": "Zoom",
+            "default": 1
+          },
+          "x": {
+            "type": "number",
+            "maximum": 0.5,
+            "minimum": -0.5,
+            "title": "X",
+            "default": 0
+          },
+          "y": {
+            "type": "number",
+            "maximum": 0.5,
+            "minimum": -0.5,
+            "title": "Y",
+            "default": 0
+          },
+          "collar_y": {
+            "type": "number",
+            "maximum": 0.2,
+            "minimum": -0.2,
+            "title": "Collar Y",
+            "default": 0
+          },
+          "outfit_scale": {
+            "type": "number",
+            "maximum": 1.2,
+            "minimum": 0.8,
+            "title": "Outfit Scale",
+            "default": 1
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "StudioOptions"
       },
       "Switch": {
         "properties": {

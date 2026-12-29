@@ -22,7 +22,18 @@ class Params(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class StudioOptions(Params):
+    outfit: Literal["original", "tie", "blazer"] = "original"
+    lighting_strength: int = Field(default=100, ge=0, le=200)
+    zoom: float = Field(default=1, ge=0.65, le=1.8)
+    x: float = Field(default=0, ge=-0.5, le=0.5)
+    y: float = Field(default=0, ge=-0.5, le=0.5)
+    collar_y: float = Field(default=0, ge=-0.2, le=0.2)
+    outfit_scale: float = Field(default=1, ge=0.8, le=1.2)
+
+
 class IDParams(Params):
+    studio: StudioOptions | None = None
     width: int = Field(default=295, ge=1, le=8000)
     height: int = Field(default=413, ge=1, le=8000)
     dpi: int = Field(default=300, ge=1, le=1200)
@@ -30,6 +41,33 @@ class IDParams(Params):
     max_file_kb: int | None = Field(default=None, gt=0)
     export_transparent: bool = True
     generate_print_layout: bool = False
+
+
+def validate_studio(params):
+    if not (100 <= params["width"] <= 1200 and 100 <= params["height"] <= 1600):
+        raise problem(422, "INVALID_PARAMS", "智能构图支持宽 100～1200、高 100～1600 像素")
+    if params["export_transparent"]:
+        raise problem(422, "INVALID_PARAMS", "智能构图仅输出合成图，透明底请使用标准模式")
+
+
+@router.post("/id-preview")
+def id_preview(photo_id: str, body: IDParams, request: Request, uid: str = Depends(user_id)):
+    from ..studio_bridge import preview
+    from ..storage import read_file
+
+    params = body.model_dump()
+    if not params["studio"]:
+        raise problem(422, "INVALID_PARAMS", "请先开启智能构图")
+    validate_studio(params)
+    source = read_file(request, photos, uid, photo_id)
+    try:
+        data, warning = preview(source.body, params)
+    except ValueError as exc:
+        raise problem(422, "INVALID_PHOTO", str(exc)) from exc
+    return Response(data, media_type="image/jpeg", headers={
+        "Cache-Control": "private, no-store",
+        "X-Framing-Warning": json.dumps(warning, ensure_ascii=True),
+    })
 
 
 class TryOnParams(Params):
@@ -259,6 +297,8 @@ def submit(
         ]
         try:
             params = schema.model_validate(params).model_dump()
+            if kind == "id_photo" and params["studio"] is None:
+                del params["studio"]
         except ValidationError as exc:
             issue = exc.errors()[0]
             raise problem(
@@ -267,6 +307,8 @@ def submit(
 
         if kind == "id_photo" and params["width"] * params["height"] > 40_000_000:
             raise problem(422, "INVALID_PARAMS", "输出像素超过上限", "params.width")
+        if kind == "id_photo" and params.get("studio"):
+            validate_studio(params)
         if kind == "id_photo" and not mock and not id_photo_ready():
             raise problem(503, "MODEL_UNAVAILABLE", "证件照模型文件尚未就绪")
         if kind == "portrait":

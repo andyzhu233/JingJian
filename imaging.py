@@ -30,8 +30,8 @@ def face_detector():
 
 def load_photo(data, *, retry_dark=False):
     with Image.open(BytesIO(data)) as raw:
-        if raw.format not in ("JPEG","PNG") or max(raw.size)>8000 or raw.width*raw.height>24000000:
-            raise ValueError("请选择 2400 万像素以内的 JPG 或 PNG。")
+        if raw.format not in ("JPEG","PNG","WEBP") or max(raw.size)>8000 or raw.width*raw.height>24000000:
+            raise ValueError("请选择 2400 万像素以内的 JPG、PNG 或 WebP。")
         photo = ImageOps.exif_transpose(raw).convert("RGB")
     photo.thumbnail((1280,1280), Image.Resampling.LANCZOS)
     try:

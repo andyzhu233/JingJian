@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>镜间 · 校园 AI 照相馆</title>
 <link rel="icon" href="/studio/mark.svg">
-<link rel="stylesheet" href="/studio/style.css?v=studio-a04-2">
-<link rel="stylesheet" href="/studio/admin.css?v=studio-a04-2">
-<link rel="stylesheet" href="/studio/catalog.css?v=studio-a04-2">
-<script type="module" src="/studio/app.js?v=studio-a04-2"></script>
+<link rel="stylesheet" href="/studio/style.css?v=studio-merged-1">
+<link rel="stylesheet" href="/studio/admin.css?v=studio-merged-1">
+<link rel="stylesheet" href="/studio/catalog.css?v=studio-merged-1">
+<script type="module" src="/studio/app.js?v=studio-merged-1"></script>
 </head>
 <body>
 <svg aria-hidden="true" style="display:none" xmlns="http://www.w3.org/2000/svg">
@@ -56,6 +56,8 @@
           <small>JPG、PNG 或 WebP，单张不超过 20 MB</small>
         </div>
         <img id="source" hidden alt="已选人像">
+        <img id="idPreview" hidden alt="证件照构图预览">
+        <small id="previewHint" role="status"></small>
         <input id="file" type="file" accept="image/jpeg,image/png,image/webp" hidden>
         <div class="row"><button type="button" id="replace" hidden>更换照片</button>
           <button type="button" id="pick"><svg><use href="#picture"/></svg>从照片库选择</button></div>

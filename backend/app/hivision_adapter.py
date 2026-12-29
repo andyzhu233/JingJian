@@ -76,45 +76,50 @@ def run_id_photo(person_path: Path, output_dir: Path, params: dict) -> list[dict
     background = params.get("background", "#438EDB")
     color = ImageColor.getrgb(_BACKGROUNDS.get(background, background))
     max_file_kb = params.get("max_file_kb")
-    with Image.open(person_path) as source:
-        image = cv2.cvtColor(
-            np.asarray(ImageOps.exif_transpose(source).convert("RGB")), cv2.COLOR_RGB2BGR
-        )
-
-    with _INFERENCE_LOCK:
-        if _CREATOR is None:
-            _MATTING_SESSION = ort.InferenceSession(
-                str(_WEIGHTS / "hivision_modnet.onnx"),
-                providers=["CPUExecutionProvider"],
+    studio = params.get("studio")
+    if studio:
+        from .studio_bridge import compose
+        standard = compose(person_path.read_bytes(), params)
+    else:
+        with Image.open(person_path) as source:
+            image = cv2.cvtColor(
+                np.asarray(ImageOps.exif_transpose(source).convert("RGB")), cv2.COLOR_RGB2BGR
             )
-            for name in ("pnet", "rnet", "onet"):
-                setattr(MTCNN, f"_MTCNN__{name.upper()}", str(_WEIGHTS / f"{name}.onnx"))
-            face_detector.mtcnn = MTCNN()  # mtcnn-runtime 1.0.0 固定使用 CPU。
-            # 证件照按半分辨率检测时，排除衣物纹理产生的微小人脸误检框。
-            face_detector.mtcnn.detect = partial(face_detector.mtcnn.detect, min_face_size=40)
-            _CREATOR = IDCreator()
-            _CREATOR.matting_handler = _matte_person
-            # 在抠图修补前检查人脸，避免无人脸图片先触发空轮廓错误。
-            _CREATOR.before_all = face_detector.detect_face_mtcnn
 
-        try:
-            result = _CREATOR(image, size=(height, width))
-        except FaceError as exc:
-            code = "FACE_NOT_FOUND" if exc.face_num == 0 else "MULTIPLE_FACES"
-            raise ValueError(f"{code}: 需要恰好一张人脸，检测到 {exc.face_num} 张") from exc
-        except ValueError as exc:
-            # mtcnn-runtime 1.0.0 的零候选框会在 np.vstack([]) 处抛出此异常。
-            if str(exc) == "need at least one array to concatenate":
-                raise ValueError("FACE_NOT_FOUND: 未检测到人脸") from exc
-            raise
-        rgba = cv2.cvtColor(result.standard, cv2.COLOR_BGRA2RGBA)
-        rgba[:, :, 3] = _smooth_outline(rgba[:, :, 3])
-        transparent = Image.fromarray(rgba)
+        with _INFERENCE_LOCK:
+            if _CREATOR is None:
+                _MATTING_SESSION = ort.InferenceSession(
+                    str(_WEIGHTS / "hivision_modnet.onnx"),
+                    providers=["CPUExecutionProvider"],
+                )
+                for name in ("pnet", "rnet", "onet"):
+                    setattr(MTCNN, f"_MTCNN__{name.upper()}", str(_WEIGHTS / f"{name}.onnx"))
+                face_detector.mtcnn = MTCNN()  # mtcnn-runtime 1.0.0 固定使用 CPU。
+                # 证件照按半分辨率检测时，排除衣物纹理产生的微小人脸误检框。
+                face_detector.mtcnn.detect = partial(face_detector.mtcnn.detect, min_face_size=40)
+                _CREATOR = IDCreator()
+                _CREATOR.matting_handler = _matte_person
+                # 在抠图修补前检查人脸，避免无人脸图片先触发空轮廓错误。
+                _CREATOR.before_all = face_detector.detect_face_mtcnn
 
-    standard = Image.new("RGB", (width, height), color)
-    standard.paste(transparent, mask=transparent.getchannel("A"))
+            try:
+                result = _CREATOR(image, size=(height, width))
+            except FaceError as exc:
+                code = "FACE_NOT_FOUND" if exc.face_num == 0 else "MULTIPLE_FACES"
+                raise ValueError(f"{code}: 需要恰好一张人脸，检测到 {exc.face_num} 张") from exc
+            except ValueError as exc:
+                # mtcnn-runtime 1.0.0 的零候选框会在 np.vstack([]) 处抛出此异常。
+                if str(exc) == "need at least one array to concatenate":
+                    raise ValueError("FACE_NOT_FOUND: 未检测到人脸") from exc
+                raise
+            rgba = cv2.cvtColor(result.standard, cv2.COLOR_BGRA2RGBA)
+            rgba[:, :, 3] = _smooth_outline(rgba[:, :, 3])
+            transparent = Image.fromarray(rgba)
+
+        standard = Image.new("RGB", (width, height), color)
+        standard.paste(transparent, mask=transparent.getchannel("A"))
     images = [("standard", standard, "image/jpeg", "jpg")]
-    if params.get("export_transparent", True):
+    if not studio and params.get("export_transparent", True):
         images.append(("transparent", transparent, "image/png", "png"))
     if params.get("generate_print_layout", False):
         layout_width, layout_height = round(1795 * dpi / 300), round(1205 * dpi / 300)
