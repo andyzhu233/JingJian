@@ -55,6 +55,7 @@ export function services(health){
  const gpu=health.gpu_worker.status
  return [
   {label:'智能证件照',glyph:'id',description:'本机 Hivision · CPU 制作',ready:photo.ready,mock:photo.mock,missing:'缺少模型'},
+  {label:'智能构图',glyph:'id',description:'人脸定位、抠图与正装素材',ready:photo.studio?.original&&photo.studio.tie&&photo.studio.blazer,mock:photo.mock,missing:photo.studio?.original?'正装不完整':'缺少模型'},
   {label:'虚拟试穿',glyph:'shirt',description:'本机 GPU · 上装试穿',key:'tryon',enabled:tryon.enabled,ready:gpu==='ok',
    mock:tryon.mock,missing:gpu==='unconfigured'?'未配置':'服务离线'},
   {label:'AI 写真',glyph:'magic',description:'阿里云百炼 · 按账户配置计费',key:'portrait',enabled:portrait.enabled,ready:portraitReady,

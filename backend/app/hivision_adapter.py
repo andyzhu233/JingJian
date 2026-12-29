@@ -62,6 +62,26 @@ def _smooth_outline(alpha: np.ndarray) -> np.ndarray:
     return soft
 
 
+def _print_sheet(standard, dpi):
+    width, height = standard.size
+    w, h = round(1795 * dpi / 300), round(1205 * dpi / 300)
+    positions, rotate = generate_layout_array(height, width, w, h)
+    if positions:
+        return Image.fromarray(generate_layout_image(
+            np.asarray(standard), positions, rotate, width=width, height=height,
+            LAYOUT_WIDTH=w, LAYOUT_HEIGHT=h,
+        ))
+
+    # The fixed margins can leave zero slots at low DPI or for custom sizes.
+    # Fit a single copy with proportional margins, preserving the original file.
+    sheet = Image.new("RGB", (w, h), "white")
+    photo = standard.transpose(Image.Transpose.ROTATE_90) if height > width else standard.copy()
+    photo.thumbnail((w - 2 * round(70 * dpi / 300), h - 2 * round(50 * dpi / 300)),
+                    Image.Resampling.LANCZOS)
+    sheet.paste(photo, ((w - photo.width) // 2, (h - photo.height) // 2))
+    return sheet
+
+
 def run_id_photo(person_path: Path, output_dir: Path, params: dict) -> list[dict]:
     """生成标准 JPEG、可选透明 PNG 和六寸 JPEG；字节上限作用于每份 JPEG。
 
@@ -122,13 +142,7 @@ def run_id_photo(person_path: Path, output_dir: Path, params: dict) -> list[dict
     if not studio and params.get("export_transparent", True):
         images.append(("transparent", transparent, "image/png", "png"))
     if params.get("generate_print_layout", False):
-        layout_width, layout_height = round(1795 * dpi / 300), round(1205 * dpi / 300)
-        positions, rotate = generate_layout_array(height, width, layout_width, layout_height)
-        layout = generate_layout_image(
-            np.asarray(standard), positions, rotate, width=width, height=height,
-            LAYOUT_WIDTH=layout_width, LAYOUT_HEIGHT=layout_height,
-        )
-        images.append(("print_layout", Image.fromarray(layout), "image/jpeg", "jpg"))
+        images.append(("print_layout", _print_sheet(standard, dpi), "image/jpeg", "jpg"))
 
     encoded = []
     for kind, picture, mime_type, extension in images:

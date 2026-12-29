@@ -193,3 +193,13 @@ def test_smooth_outline_reduces_jagged_steps_and_preserves_hair():
     assert refined[300, 10] == 0
     assert refined[300, 160] == 255
     assert abs(int(refined[240:400].sum()) - int(alpha[240:400].sum())) < 160 * 255
+
+
+@pytest.mark.parametrize("size,dpi", [((295, 413), 72), ((413, 579), 96), ((1200, 1600), 300)])
+def test_oversize_print_fits_once(size, dpi):
+    photo = Image.new("RGB", size, "navy")
+    sheet = adapter._print_sheet(photo, dpi)
+    assert sheet.size == (round(1795 * dpi / 300), round(1205 * dpi / 300))
+    assert sheet.getpixel((0, 0)) == (255, 255, 255)
+    assert sheet.getpixel((sheet.width // 2, sheet.height // 2)) == (0, 0, 128)
+    assert photo.size == size

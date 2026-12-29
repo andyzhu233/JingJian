@@ -4,7 +4,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import or_, select
 
 from .. import audit, catalog, qwen_provider
-from ..config import CONSENT_VERSION, id_photo_ready
+from ..config import CONSENT_VERSION, id_photo_ready, studio_status
 from ..db import paginate
 from ..models import files, templates, users
 from . import Page, PageSize, not_found
@@ -63,7 +63,7 @@ async def listing(
     result["items"] = [catalog.public(item) for item in result["items"]]
     gpu = await gpu_health(request)
     caps = {
-        "id_photo": {"available": id_photo_ready(), "execution": "local"},
+        "id_photo": {"available": id_photo_ready(), "execution": "local", "studio": studio_status()},
         "virtual_tryon": {"available": gpu["status"] == "ok", "execution": "local"},
         "portrait": {
             "available": bool(

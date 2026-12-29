@@ -7,7 +7,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from .. import accounts, audit, catalog, management, retention
-from ..config import ROOT, id_photo_ready
+from ..config import ROOT, id_photo_ready, studio_status
 from ..db import paginate, write
 from ..models import api_usage, jobs, sessions, users, utc
 from ..storage import drop_inputs, release_files
@@ -170,6 +170,7 @@ async def health(request: Request):
         "gpu_worker": await gpu_health(request),
         "id_photo": {
             "ready": id_photo_ready(),
+            "studio": studio_status(),
             "mock": "id_photo" in settings.mock_types,
         },
         "tryon": {

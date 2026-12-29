@@ -8,6 +8,24 @@ CONSENT_VERSION = "bailian-beijing-v1"
 COOKIE = "jingjian_session"
 
 
+def studio_status():
+    """Check the local files required by each framing option."""
+    def present(name):
+        path = ROOT / name
+        try:
+            return path.is_file() and path.stat().st_size > 0
+        except OSError:
+            return False
+
+    ready = present("models/yunet.onnx") and present("models/rvm_mobilenetv3_fp32.onnx")
+    parts = ready and present("models/selfie_multiclass_256x256.onnx")
+    return {
+        "original": ready,
+        "tie": parts and present("static/suits/tie.png"),
+        "blazer": parts and present("static/suits/blazer.png"),
+    }
+
+
 def id_photo_ready():
     directory = ROOT / "models/hivision"
     return all(

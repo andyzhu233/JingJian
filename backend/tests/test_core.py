@@ -1078,3 +1078,23 @@ def test_studio_preview_auth_and_limits(config, monkeypatch):
         assert c.get(API + "/jobs").json()["total"] == 0
         account(c, "studio-b")
         assert c.post(url, json=args).status_code == 404
+
+
+def test_studio_missing_models(config, monkeypatch, tmp_path):
+    from app import config as settings
+    with TestClient(create_app(config)) as c:
+        account(c, "missing-studio")
+        pid = upload(c)["id"]
+        url = API + "/jobs/id-preview?photo_id=" + pid
+        args = {"studio": {"outfit": "tie"}, "export_transparent": False}
+        root = tmp_path / "assets"
+        monkeypatch.setattr(settings, "ROOT", root)
+        assert not settings.studio_status()["original"]
+        assert c.post(url, json=args).status_code == 503
+        (root / "models").mkdir(parents=True)
+        for name in ("yunet.onnx", "rvm_mobilenetv3_fp32.onnx"):
+            (root / "models" / name).write_bytes(b"test")
+        assert settings.studio_status() == {"original": True, "tie": False, "blazer": False}
+        assert c.post(url, json=args).status_code == 503
+        assert post_job(c, body(pid, **args), "missing-outfit").status_code == 503
+        assert c.get(API + "/jobs").json()["total"] == 0

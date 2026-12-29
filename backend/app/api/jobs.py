@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 
 from .. import accounts, audit, catalog, qwen_provider, retention
 from ..billing import day_window
-from ..config import CONSENT_VERSION, id_photo_ready
+from ..config import CONSENT_VERSION, id_photo_ready, studio_status
 from ..db import paginate, write
 from ..models import api_usage, job_inputs, jobs, photos, templates, utc, uuid, works
 from ..storage import drop_inputs, owned, release_files
@@ -48,6 +48,11 @@ def validate_studio(params):
         raise problem(422, "INVALID_PARAMS", "智能构图支持宽 100～1200、高 100～1600 像素")
     if params["export_transparent"]:
         raise problem(422, "INVALID_PARAMS", "智能构图仅输出合成图，透明底请使用标准模式")
+    status = studio_status()
+    if not status["original"]:
+        raise problem(503, "MODEL_UNAVAILABLE", "智能构图模型缺失，请关闭智能构图使用标准模式")
+    if not status[params["studio"]["outfit"]]:
+        raise problem(503, "MODEL_UNAVAILABLE", "所选正装的模型或素材缺失，请改用原衣")
 
 
 @router.post("/id-preview")

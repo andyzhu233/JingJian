@@ -173,6 +173,7 @@ async function refreshServices(force=false){
  // Keep the selected version and typed values together. The server checks that
  // version again at submission, including when a different user has edited it.
  if(studio&&!force&&(editingSettings||submitting)&&(changed||serviceChanged)){
+  if(route==='id_photo'&&serviceChanged)schedulePreview()
   showService(caps[route])
   syncSubmit()
   if(changed)note('模板有更新，已保留当前设置。重新进入创作台可查看新版。')
@@ -556,8 +557,12 @@ function setup(){
  selectPhoto(person)
  if($('#cost'))refreshBudget()
 }
-let previewTimer,previewURL,previewVersion=0,previewBusy=false
+let previewTimer,previewURL,previewVersion=0,previewBusy=false,previewReady=false,previewController
+$('#retryPreview').onclick=schedulePreview
 function resetPreview(){
+ previewController?.abort()
+ previewReady=false
+ $('#retryPreview').hidden=true
  clearTimeout(previewTimer)
  previewVersion++
  if(previewURL)URL.revokeObjectURL(previewURL)
@@ -576,34 +581,75 @@ function idParameters(){
  }
  return params
 }
+function studioProblem(){
+ const cap=caps.id_photo
+ if(!cap||cap.mock)return ''
+ if(!cap.studio?.original)return '智能构图模型缺失，请使用标准模式'
+ if($('#framing')?.checked&&!cap.studio[$('#formal').value])return '所选正装不可用，请改用原衣'
+ return ''
+}
+function updateStudioStatus(){
+ const cap=caps.id_photo
+ const framing=$('#framing')
+ if(!framing)return
+ framing.disabled=!framing.checked&&!!cap&&!cap.mock&&!cap.studio?.original
+ for(const opt of $('#formal').options){
+  opt.disabled=opt.value!=='original'&&!!cap&&!cap.mock&&!cap.studio?.[opt.value]
+ }
+ const partial=cap?.studio?.original&&(!cap.studio.tie||!cap.studio.blazer)
+ $('#studioStatus').textContent=studioProblem()||(partial?'部分正装缺少模型或素材，已停用对应选项。':'')
+}
 function schedulePreview(){
  const on=route==='id_photo'&&$('#framing')?.checked
- if(!on||!person||!session.user||caps.id_photo?.mock){resetPreview();return}
- const ticket=++previewVersion
- clearTimeout(previewTimer)
+ resetPreview()
+ if(route!=='id_photo'||!$('#framing'))return
+ updateStudioStatus()
+ syncSubmit()
+ if(!on||!person||!session.user||caps.id_photo?.mock||studioProblem())return
+ for(const key of ['width','height']){
+  const field=$('#'+key)
+  if(!field.validity.valid){
+   $('#previewHint').textContent='智能构图支持宽 100～1200、高 100～1600 像素'
+   return
+  }
+ }
+ const ticket=previewVersion
  $('#previewHint').textContent='正在更新构图…'
  const hint=$('#previewHint')
  async function refresh(){
   if(ticket!==previewVersion)return
   if(previewBusy){previewTimer=setTimeout(refresh,150);return}
   previewBusy=true
+  const controller=previewController=new AbortController()
+  const timeout=setTimeout(()=>controller.abort(),20000)
   try{
    const response=await fetch('/api/v1/jobs/id-preview?photo_id='+encodeURIComponent(person.id),{
-    method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrf_token},body:JSON.stringify(idParameters())
+    signal:controller.signal,method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrf_token},body:JSON.stringify(idParameters())
    })
    if(!response.ok)throw Error((await response.json()).error?.message||'预览失败')
    const blob=await response.blob()
    if(ticket!==previewVersion)return
    if(previewURL)URL.revokeObjectURL(previewURL)
    $('#idPreview').src=previewURL=URL.createObjectURL(blob)
+   await $('#idPreview').decode()
+   if(ticket!==previewVersion)return
+   if(controller.signal.aborted)throw Error('预览超时')
    $('#idPreview').hidden=false
+   previewReady=true
    $('#source').hidden=true
    hint.textContent=JSON.parse(response.headers.get('X-Framing-Warning')||'""')||'智能构图预览 · 本地处理'
   }catch(err){
    if(ticket!==previewVersion)return
+   const message=controller.signal.aborted?'预览超时，请重试或关闭智能构图':err.message
    resetPreview()
-   hint.textContent=err.message
-  }finally{previewBusy=false}
+   hint.textContent=message
+   $('#retryPreview').hidden=false
+  }finally{
+   clearTimeout(timeout)
+   previewController=null
+   previewBusy=false
+   syncSubmit()
+  }
  }
  previewTimer=setTimeout(refresh,360)
 }
@@ -611,7 +657,9 @@ function framingOptions(){
  const range=(key,name,min,max,step,value)=>`<label>${name}<output>${value}</output><input type="range" data-opt="${key}" value="${value}" min="${min}" max="${max}" step="${step}"></label>`
  $('#settings').insertAdjacentHTML('beforeend',`<div class="framing">
  <label><input id="framing" type="checkbox">智能扶正与头肩构图</label>
+ <small id="studioStatus" role="status"></small>
  <div id="framingPanel" hidden>
+ <small>宽 100～1200 像素，高 100～1600 像素</small>
  <small>自动预览合成效果。需要透明底时请关闭智能构图。</small>
  <label>证件照服装<select id="formal"><option value="original">保留原衣</option><option value="tie">领带西装</option><option value="blazer">敞领西装</option></select></label>
  ${range('lighting_strength','补光强度',0,200,5,100)}
@@ -629,6 +677,10 @@ function framingOptions(){
   if(!enabled&&alpha.disabled)alpha.checked=savedAlpha
   if(enabled)alpha.checked=false
   alpha.disabled=enabled
+  for(const [id,max] of [['#width',1200],['#height',1600]]){
+   $(id).min=enabled?100:1
+   $(id).max=enabled?max:8000
+  }
   $('#framingPanel').hidden=!enabled
   $('#suitFit').hidden=$('#formal').value==='original'
   schedulePreview()
@@ -649,7 +701,8 @@ function idOptions(){
  <div class="fields"><label>宽度 (px)<input type="number" min="1" max="8000" required id="width" value="295" readonly></label><label>高度 (px)<input type="number" min="1" max="8000" id="height" required value="413" readonly></label></div>
  背景颜色<div class="swatches">${Object.entries(colors).map(([k,v])=>`<button type="button" title="${k}" aria-label="${k}" data-color="${v}" style="background:${v}"></button>`).join('')}<input type="color" id="bg" title="自定义颜色" value="#438edb"></div>
  <div class="fields"><label>分辨率 (DPI)<input type="number" min="1" max="1200" value="300" required id="dpi"></label><label>JPEG 上限 (KB)<input type="number" min="1" id="kb" placeholder="不限"></label></div>
- <label><input type="checkbox" checked id="alpha">同时导出透明底 PNG</label><label><input type="checkbox" id="print">生成六寸打印排版</label>`
+ <label><input type="checkbox" checked id="alpha">同时导出透明底 PNG</label><label><input type="checkbox" id="print">生成六寸打印排版</label><small id="printTip" hidden>若排不下一张，将仅在打印页等比缩小并居中，单张成片尺寸不变。</small>`
+ $('#print').onchange=()=>{$('#printTip').hidden=!$('#print').checked}
  $('.options').onchange=()=>{
   const size=[[295,413],[413,579]][form.elements.preset.value]
   $('#width').readOnly=$('#height').readOnly=!!size
@@ -678,8 +731,9 @@ function idOptions(){
   $('#dpi').value=p.dpi||300;$('#kb').value=p.max_file_kb||''
   $('#bg').value=p.background||'#438edb'
   if(!$('#framing').checked)$('#alpha').checked=p.export_transparent??true
-   schedulePreview()
+  schedulePreview()
   $('#print').checked=p.generate_print_layout??false
+  $('#print').onchange()
   $('#presetSample').innerHTML=t.preview_url?`<img src="${esc(t.preview_url)}" alt="证件照示例"><small>规格示例</small>`:''
   mark()
  }
@@ -841,7 +895,12 @@ function syncSubmit(){
  for(const id of ['#choose','#replace','#pick'])$(id).disabled=locked
  if(!Object.hasOwn(modes,route))return
  const cap=caps[route]
- let blocked=locked||!!session.user&&!cap?.available
+ const needsPreview=route==='id_photo'&&$('#framing')?.checked&&!!person&&!cap?.mock&&!previewReady
+ let blocked=locked||!!session.user&&!cap?.available||needsPreview
+ if(route==='id_photo'&&$('#framing')){
+  updateStudioStatus()
+  if($('#framing').checked&&studioProblem())blocked=true
+ }
  if(route==='portrait'&&cap?.available&&cap.execution==='cloud'&&!$('#consent')){
   blocked=true
   $('#notice').hidden=false
@@ -858,11 +917,10 @@ function syncSubmit(){
   blocked||=!ok
  }
  $('#submit').disabled=blocked
- $('#submit span').textContent=session.user&&!cap?.available?'暂不可用':uploading?'正在更换照片…':submitting?'正在提交…':cap?.mock?'运行模拟预览':'开始制作'
+ $('#submit span').textContent=session.user&&!cap?.available?'暂不可用':uploading?'正在更换照片…':submitting?'正在提交…':needsPreview?'等待预览就绪':cap?.mock?'运行模拟预览':'开始制作'
 }
 function selectPhoto(p){
  person=p
- resetPreview()
  schedulePreview()
  resetConsent()
  syncSubmit()
