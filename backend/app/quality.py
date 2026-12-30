@@ -29,8 +29,6 @@ def check_person(data):
             sys.path.append(str(ROOT))
         from imaging import locate_face
         with Image.open(BytesIO(data)) as image:
-            if min(image.size) < 600:
-                raise problem(422, "LOW_RESOLUTION", "人物照宽高均需至少 600 像素，请上传原图")
             rgb = image.convert("RGB")
         try:
             face = locate_face(rgb)

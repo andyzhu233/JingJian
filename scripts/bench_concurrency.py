@@ -384,7 +384,7 @@ def main():
     if args.out.exists():
         parser.error("报告目录已存在，请使用新目录")
     if not args.person.is_file() or not 0 < args.person.stat().st_size <= 10 * 1024 * 1024:
-        parser.error("请选择不超过 10 MB 且宽高均至少 600 像素的清晰单人 JPG")
+        parser.error("请选择不超过 10 MB 的清晰单人 JPG")
     picture = args.person.read_bytes()
     if not picture.startswith(b"\xff\xd8"):
         parser.error("请选择 JPEG 图片")

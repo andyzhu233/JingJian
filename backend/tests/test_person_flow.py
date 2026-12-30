@@ -26,15 +26,18 @@ def test_quality_roles(config):
         def upload(data, role="person"):
             return c.post(API + "/photos?role=" + role, files={"file": ("x.png", data)})
         assert upload(b"x" * (10*1024**2 + 1)).status_code == 413
-        for image, code in [(im.resize((599, 600)), "LOW_RESOLUTION"),
-                            (pair, "FACE_COUNT"), (Image.new("RGB",(600,600)), "FACE_COUNT"),
+        for image, code in [(pair, "FACE_COUNT"), (Image.new("RGB",(400,400)), "FACE_COUNT"),
                             (im.filter(ImageFilter.GaussianBlur(4)), "BLURRY_FACE")]:
             res = upload(png(image))
             assert res.status_code == 422 and res.json()["error"]["code"] == code, res.text
         assert c.get(API+"/photos").json()["total"] == 0
-        data = upload(png(im.resize((600,600)))).json()
-        assert data["quality"]["faces"] == 1
-        assert c.get(API+"/photos/"+data["id"]+"/quality").status_code == 200
+        for size in [(400, 400), (599, 600), (600, 600)]:
+            res = upload(png(im.resize(size)))
+            assert res.status_code == 201, res.text
+            data = res.json()
+            assert (data["width"], data["height"]) == size
+            assert data["quality"]["faces"] == 1
+            assert c.get(API+"/photos/"+data["id"]+"/quality").status_code == 200
         garment = upload(png(Image.new("RGB",(800,800))), "garment").json()
         assert post_job(c, body(garment["id"]), "invalid").status_code == 422
 
