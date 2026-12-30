@@ -114,8 +114,15 @@ const login = await fetch('/api/v1/auth/login', {
 
 ### 上传、幂等、分页与轮询
 
+体验次数、重试记账、离线清理和旧记录处理见[体验额度与停机恢复](trial-recovery.md)。
+
 - 先通过 `POST /api/v1/photos` 的 multipart `file` 上传，取得 `photo_id`；任务引用照片库 ID，不提交客户端路径。
-- 本地上传上限 20 MB / 4000 万像素，纠正 EXIF 方向并移除元数据；下载经过文件接口与归属校验。
+- 用户照片上传上限 10 MB / 4000 万像素，纠正 EXIF 方向并移除元数据。默认 `role=person`，宽高均至少 600 像素，需正好检测到一张清晰人脸。服装、风格参考图分别使用 `?role=garment` 和 `?role=style`。人物输入在任务提交时再次核验。管理员独立模板素材入口沿用 20 MB。
+- `GET /api/v1/photos/{id}/quality` 校验已有照片。YuNet 定位人脸后，以 192×192 灰度脸部区域的拉普拉斯方差检测明显模糊。当前低于 35 提示重传。该值为经验阈值，不能替代正式证件审核。
+- 写真从首次开始执行起计时，目标 120 秒，180 秒到期。超时后 `step=timeout`。若提交或轮询期间无法确认费用，保留 `status=unknown` 及预留额。已经结算但下载失败的任务不再开放付费重试。计时覆盖预处理、提交、轮询和下载，重启不会重新获得完整时限。
+- 运行 `backend/tests/test_core.py` 中的 `test_bounded_portrait_wait_and_no_paid_retry` 可复测超时边界。默认用缩短的时限，设置环境变量 `JJ_REAL_TIMEOUT_TEST=1` 后轮询用例使用真实 180 秒。两种方式均使用模拟供应商，检查超时记录、费用状态及禁止重复付费。
+- 任务详情的 `started_at` 为首次开始执行的 UTC 时间，排队时用当前时间减去 `created_at`，开始执行后用 `started_at` 减去 `created_at`。旧任务没有起始记录时不推算。
+- `POST /api/v1/jobs/{id}/retry` 仅允许明确失败的原任务重试一次。提交 JSON 对象，本地任务传 `{}`，付费写真需要重新确认 `consent_version`。界面使用 `retryable` 和 `retry_cost`（微元）展示入口。重复调用返回同一重试任务，耗尽预算会被拒绝。
 - `POST /api/v1/jobs` 需要 `Idempotency-Key`：首次 202；同键同内容 200 返回原任务；内容冲突 409；原任务已删 410。重试同一提交沿用原键，新任务使用新键。
 - 列表为 `{"items":[],"total":0,"page":1,"page_size":20}`，page_size 上限 100；模板列表另带 `capabilities`。
 - 错误为 `{"error":{"code":"INVALID_PARAMS","message":"…","field":"params.width"}}`，field 可省略；跨账号资源访问返回 404。

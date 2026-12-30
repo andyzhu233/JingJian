@@ -270,6 +270,8 @@ def cleanup_counts(conn, now):
             """SELECT count(*) FILTER (WHERE cleaned_at IS NULL) AS pending,
                   count(*) FILTER (WHERE cleaned_at IS NULL AND error_code IS NOT NULL) AS failed,
                   count(*) FILTER (WHERE cleaned_at IS NULL AND queued_at<=?) AS overdue_24h,
+                  count(*) FILTER (WHERE cleaned_at IS NOT NULL AND
+                    cleaned_at > strftime('%Y-%m-%dT%H:%M:%fZ',queued_at,'+24 hours')) AS late_cleaned_24h,
                   count(*) FILTER (WHERE cleaned_at IS NOT NULL) AS cleaned,
                   (SELECT count(*) FROM jj_deadlines WHERE expires_at<=?) AS expired_waiting
            FROM jj_reclaim""",

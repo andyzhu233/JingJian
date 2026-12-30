@@ -48,6 +48,18 @@ def initialize(engine, settings):
     data = settings.data
     manifest = json.loads((ROOT / "assets/manifest.json").read_text("utf-8"))
     with write(engine) as conn:
+        conn.exec_driver_sql(
+            "CREATE TABLE IF NOT EXISTS jj_job_start (job_id TEXT PRIMARY KEY "
+            "REFERENCES jobs(id) ON DELETE CASCADE, started_at TEXT NOT NULL)"
+        )
+        conn.exec_driver_sql(
+            "CREATE TABLE IF NOT EXISTS jj_trial_usage ("
+            "root_job_id TEXT PRIMARY KEY REFERENCES jobs(id), "
+            "user_id TEXT NOT NULL REFERENCES users(id), day TEXT NOT NULL)"
+        )
+        conn.exec_driver_sql(
+            "CREATE INDEX IF NOT EXISTS jj_trial_day ON jj_trial_usage(user_id,day)"
+        )
         retention.install(conn)
         audit.install(conn)
         accounts.install(conn)

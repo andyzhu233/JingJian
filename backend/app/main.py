@@ -54,12 +54,15 @@ def create_app(settings=None, *, transport=None):
                     app.state.client = client
                     scheduler = Scheduler(engine, config, client)
                     scheduler.recover()
-                    dispatch = asyncio.create_task(scheduler.loop())
-                    app.state.dispatch = dispatch
                     stop_cleanup = asyncio.Event()
                     runner = app.state.cleanup_runner = CleanupRunner(engine, config.data)
+                    # Catch up before reporting ready. Held files and per-file failures
+                    # remain queued; they must not reset the original revocation time.
+                    await asyncio.to_thread(runner.run, "startup")
+                    dispatch = asyncio.create_task(scheduler.loop())
+                    app.state.dispatch = dispatch
                     cleanup = app.state.cleanup_task = asyncio.create_task(
-                        maintenance(engine, config.data, stop_cleanup, runner=runner)
+                        maintenance(engine, config.data, stop_cleanup, runner=runner, startup=False)
                     )
                     try:
                         yield

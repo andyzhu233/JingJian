@@ -6,12 +6,12 @@ from fastapi import APIRouter, Depends, Header, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import func, select
 
-from .. import accounts, audit, catalog, qwen_provider, retention
+from .. import quality, accounts, audit, catalog, qwen_provider, retention
 from ..billing import day_window
 from ..config import CONSENT_VERSION, id_photo_ready, studio_status
 from ..db import paginate, write
 from ..models import api_usage, job_inputs, jobs, photos, templates, utc, uuid, works
-from ..storage import drop_inputs, owned, release_files
+from ..storage import read_file, drop_inputs, owned, release_files
 from . import Page, PageSize, not_found, problem
 from .auth import user_id
 
@@ -58,13 +58,13 @@ def validate_studio(params):
 @router.post("/id-preview")
 def id_preview(photo_id: str, body: IDParams, request: Request, uid: str = Depends(user_id)):
     from ..studio_bridge import preview
-    from ..storage import read_file
 
     params = body.model_dump()
     if not params["studio"]:
         raise problem(422, "INVALID_PARAMS", "请先开启智能构图")
     validate_studio(params)
     source = read_file(request, photos, uid, photo_id)
+    quality.check_person(source.body)
     try:
         data, warning = preview(source.body, params)
     except ValueError as exc:
@@ -128,6 +128,13 @@ PUBLIC = [
 ]
 
 
+def retry_allowed(conn, jid, uid):
+    # A failed download may already have been charged. Never regenerate it here.
+    return not conn.scalar(select(api_usage.c.job_id).where(
+        api_usage.c.job_id == jid, api_usage.c.user_id == uid, api_usage.c.state != "released"
+    ))
+
+
 def detail(conn, jid, uid):
     row = (
         conn.execute(
@@ -160,7 +167,40 @@ def detail(conn, jid, uid):
         and row["output_count"] < requested
     ):
         warnings.append("可用写真数量少于请求数量")
-    return dict(row, works=outputs, requested_count=requested, warnings=warnings)
+    started = conn.exec_driver_sql(
+        "SELECT started_at FROM jj_job_start WHERE job_id=?", (jid,)
+    ).scalar()
+    retryable = False
+    retry_cost = 0
+    if row["status"] == "failed":
+        key = conn.scalar(select(jobs.c.idempotency_key).where(jobs.c.id == jid))
+        retryable = retry_allowed(conn, jid, uid) and not key.startswith("retry:") and not conn.scalar(
+            select(jobs.c.id).where(jobs.c.user_id == uid, jobs.c.idempotency_key == "retry:" + jid)
+        )
+        if row["type"] == "portrait" and not row["mock"]:
+            count = conn.scalar(select(func.count()).select_from(job_inputs).where(job_inputs.c.job_id == jid))
+            retry_cost = qwen_provider.estimate_portrait_microyuan(count, requested)
+            if not retry_allowed(conn, jid, uid):
+                warnings.append("原任务已计费或待核对，请先检查账单，避免重复生成。")
+    return dict(row, works=outputs, requested_count=requested, warnings=warnings,
+                started_at=started, retryable=retryable, retry_cost=retry_cost)
+
+
+def trial_balance(conn, uid, day, limit):
+    used = conn.exec_driver_sql(
+        "SELECT count(*) FROM jj_trial_usage WHERE user_id=? AND day=?", (uid, day)
+    ).scalar_one()
+    return {"used": used, "limit": limit or None,
+            "remaining": max(0, limit-used) if limit else None}
+
+
+def charge_trial(conn, uid, jid, day, limit):
+    # This runs inside the same BEGIN IMMEDIATE as job creation and API reservation.
+    if limit and trial_balance(conn, uid, day, limit)["remaining"] == 0:
+        raise problem(429, "TRIAL_EXHAUSTED", "今日体验次数已用完，符合条件的失败任务仍可重试一次")
+    conn.exec_driver_sql(
+        "INSERT INTO jj_trial_usage(root_job_id,user_id,day) VALUES (?,?,?)", (jid, uid, day)
+    )
 
 
 @router.get("/budget")
@@ -174,10 +214,12 @@ def budget(request: Request, uid: str = Depends(user_id)):
     with request.app.state.engine.connect() as conn:
         # Show the user's numbers and the shared budget at the same instant.
         conn.exec_driver_sql("BEGIN")
+        trials = trial_balance(conn, uid, today, cfg.daily_trials)
         spent, reserved = conn.execute(costs).one()
         personal, held = conn.execute(costs.where(api_usage.c.user_id == uid)).one()
     return {
         "day": today,
+        "trials": trials,
         "personal": personal,
         "held": held,
         "spent": spent,
@@ -188,9 +230,8 @@ def budget(request: Request, uid: str = Depends(user_id)):
     }
 
 
-def reserve(conn, settings, uid, jid, inputs, n):
+def reserve(conn, settings, uid, jid, inputs, n, created):
     cost = qwen_provider.estimate_portrait_microyuan(inputs, n)
-    created = utc()
     _, start, end = day_window(created)
     daily = conn.scalar(
         select(
@@ -222,6 +263,12 @@ def submit(
     key: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=200)],
     uid: str = Depends(user_id),
 ):
+    if key.startswith("retry:"):
+        raise problem(422, "INVALID_KEY", "请使用任务重试入口")
+    return _submit(body, request, response, key, uid)
+
+
+def _submit(body, request, response, key, uid, retry_of=None):
     settings = request.app.state.settings
     if body.template_version is not None and not body.template_id:
         raise problem(422, "INVALID_TEMPLATE_VERSION", "指定模板版本时必须选择模板")
@@ -231,7 +278,20 @@ def submit(
     digest = hashlib.sha256(
         json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
+    # Keep face inference outside SQLite's writer lock. Re-check ownership below.
+    with request.app.state.engine.connect() as conn:
+        existing = conn.scalar(select(jobs.c.id).where(
+            jobs.c.user_id == uid, jobs.c.idempotency_key == key))
+    if not existing and len(body.inputs) <= 3:
+        for item in body.inputs:
+            if item.role == "person":
+                quality.check_person(read_file(request, photos, uid, item.photo_id).body)
     with write(request.app.state.engine) as conn:
+        if retry_of and not conn.scalar(select(jobs.c.id).where(
+            jobs.c.id == retry_of, jobs.c.user_id == uid, jobs.c.status == "failed",
+            jobs.c.deleted_at.is_(None)
+        )):
+            raise not_found()
         if not conn.scalar(select(accounts.enabled(uid))):
             raise problem(403, "ACCOUNT_DISABLED", "该账号已被禁用，请联系管理员")
         old = (
@@ -275,7 +335,7 @@ def submit(
             if template is None:
                 raise not_found()
             catalog.assert_version(template, body.template_version)
-            if kind == "portrait" and "prompt" in params and template["params"].get("prompt"):
+            if not retry_of and kind == "portrait" and "prompt" in params and template["params"].get("prompt"):
                 params["prompt"] = template["params"]["prompt"] + "\n" + params["prompt"]
             params = {**template["params"], **params}
             if kind != "id_photo":
@@ -334,9 +394,11 @@ def submit(
         if kind == "virtual_tryon" and not mock and not settings.worker_token:
             raise problem(503, "WORKER_UNAVAILABLE", "GPU Worker 未配置")
         jid = uuid()
+        created = utc()
         conn.execute(
             jobs.insert().values(
                 id=jid,
+                created_at=created,
                 user_id=uid,
                 type=kind,
                 params=params,
@@ -349,10 +411,12 @@ def submit(
                 mock=mock,
             )
         )
+        if not mock and retry_of is None:
+            charge_trial(conn, uid, jid, day_window(created)[0], settings.daily_trials)
         if body.template_id:
             catalog.pin_job(conn, jid, body.template_id, template["version"])
         if kind == "portrait" and not mock:
-            reserve(conn, settings, uid, jid, len(inputs), params["n"])
+            reserve(conn, settings, uid, jid, len(inputs), params["n"], created)
         conn.execute(
             job_inputs.insert(),
             [
@@ -361,6 +425,42 @@ def submit(
             ],
         )
         return detail(conn, jid, uid)
+
+
+class RetryRequest(Params):
+    consent_version: str | None = None
+
+
+@router.post("/{jid}/retry", status_code=202)
+def retry(jid: str, body: RetryRequest, request: Request, response: Response, uid: str = Depends(user_id)):
+    with request.app.state.engine.connect() as conn:
+        old = detail(conn, jid, uid)
+        key = conn.scalar(select(jobs.c.idempotency_key).where(jobs.c.id == jid))
+        if old["status"] != "failed" or key.startswith("retry:"):
+            raise problem(409, "NOT_RETRYABLE", "仅明确失败的原任务可重试一次")
+        if not retry_allowed(conn, jid, uid):
+            raise problem(409, "CHECK_USAGE", "原任务已计费或待核对，不能重复生成")
+        if old["mock"] != (old["type"] in request.app.state.settings.mock_types):
+            raise problem(409, "SERVICE_CHANGED", "制作方式已变化，请重新创建任务")
+        if old["template_id"] and not old["template_version"]:
+            raise problem(409, "TEMPLATE_CHANGED", "无法确认原模板版本，请重新选择模板")
+        inputs = []
+        for role, fid in conn.execute(select(job_inputs.c.role, job_inputs.c.file_id)
+                                     .where(job_inputs.c.job_id == jid).order_by(job_inputs.c.position)):
+            pid = conn.scalar(select(photos.c.id).where(
+                photos.c.file_id == fid, photos.c.user_id == uid, retention.visible(photos)))
+            if not pid:
+                if old["template_id"] and role != "person" and conn.scalar(
+                    select(templates.c.id).where(templates.c.id == old["template_id"],
+                                                 templates.c.asset_file_id == fid)
+                ):
+                    continue
+                raise problem(410, "SOURCE_GONE", "原素材已删除、到期或模板已变更，请重新制作")
+            inputs.append(Input(role=role, photo_id=pid))
+    replay = JobRequest(type=old["type"], inputs=inputs, params=old["params"],
+                        template_id=old["template_id"], template_version=old["template_version"],
+                        consent_version=body.consent_version)
+    return _submit(replay, request, response, "retry:" + jid, uid, retry_of=jid)
 
 
 @router.get("")

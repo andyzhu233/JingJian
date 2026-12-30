@@ -27,6 +27,12 @@ API = "/api/v1"
 ORIGIN = "http://localhost:5173"
 
 
+@pytest.fixture(autouse=True)
+def synthetic_photos(monkeypatch):
+    # These API contract tests use tiny solid-color fixtures instead of portraits.
+    monkeypatch.setattr("app.quality.check_person", lambda data: None)
+
+
 @pytest.fixture
 def config(tmp_path):
     return replace(
@@ -1098,3 +1104,64 @@ def test_studio_missing_models(config, monkeypatch, tmp_path):
         assert c.post(url, json=args).status_code == 503
         assert post_job(c, body(pid, **args), "missing-outfit").status_code == 503
         assert c.get(API + "/jobs").json()["total"] == 0
+
+
+def test_portrait_deadline_after_restart(config, cloud):
+    from app.jobs import portrait_deadline
+    from datetime import datetime, UTC, timedelta
+    from app.models import utc
+    counts, flags = cloud
+    with TestClient(create_app(config)) as c:
+        account(c, "past-due")
+        jid = post_job(c, portrait(upload(c)["id"]), "timeout").json()["id"]
+        until(lambda: counts["poll"])
+    start = datetime.now(UTC) - timedelta(seconds=181)
+    assert portrait_deadline(utc(start)) == datetime.fromisoformat(utc(start)) + timedelta(seconds=180)
+    with sqlite3.connect(config.data / "jingjian.sqlite3") as db:
+        db.execute("UPDATE jj_job_start SET started_at=? WHERE job_id=?", (utc(start), jid))
+    flags["ready"] = True
+    with TestClient(create_app(config)) as c:
+        account(c, "past-due", login=True)
+        result = complete(c, jid, "unknown")
+        assert result["step"] == "timeout" and "180" in result["error"]
+        assert not result["retryable"] and not result["works"]
+        assert counts["post"] == 1 and counts["download"] == 0
+        account(c, "admin", login=True)
+        assert c.get(API + "/admin/usage").json()["reserved_microyuan"] == 200000
+
+
+@pytest.mark.parametrize("stage", ["poll_portrait", "download_portrait_image"])
+def test_bounded_portrait_wait_and_no_paid_retry(config, cloud, monkeypatch, stage):
+    import asyncio
+    counts, flags = cloud
+    flags["ready"] = True
+    async def stall(*args):
+        await asyncio.sleep(220)
+    monkeypatch.setattr(qwen_provider, stage, stall)
+    import os
+    from datetime import datetime
+    # Allow an opt-in real-clock run of the polling case without any external API.
+    seconds = 180 if stage == "poll_portrait" and os.environ.get("JJ_REAL_TIMEOUT_TEST") == "1" else 0.6
+    monkeypatch.setattr("app.jobs.PORTRAIT_SECONDS", seconds)
+    with TestClient(create_app(config)) as c:
+        account(c, "bounded")
+        jid = post_job(c, portrait(upload(c)["id"]), "bounded").json()["id"]
+        expected = "unknown" if stage == "poll_portrait" else "failed"
+        if seconds == 180:
+            end = time.monotonic() + 190
+            while time.monotonic() < end:
+                result = c.get(API+"/jobs/"+jid).json()
+                if result["status"] == expected:
+                    break
+                time.sleep(0.25)
+            assert result["status"] == expected
+        else:
+            result = complete(c, jid, expected)
+        elapsed = datetime.fromisoformat(result["updated_at"]) - datetime.fromisoformat(result["started_at"])
+        assert seconds < elapsed.total_seconds() < seconds + 5
+        assert result["step"] == "timeout" and not result["retryable"]
+        assert c.post(API+"/jobs/"+jid+"/retry", json={"consent_version": CONSENT_VERSION}).status_code == 409
+        assert counts["post"] == 1
+        account(c, "admin", login=True)
+        ledger = c.get(API + "/admin/usage").json()
+        assert ledger["items"][0]["state"] == ("unknown" if expected == "unknown" else "settled")

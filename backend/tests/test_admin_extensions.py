@@ -35,6 +35,12 @@ def start(config):
     return TestClient(create_app(config, transport=httpx.MockTransport(offline)))
 
 
+@pytest.fixture(autouse=True)
+def synthetic_photos(monkeypatch):
+    # These API contract tests use tiny solid-color fixtures instead of portraits.
+    monkeypatch.setattr("app.quality.check_person", lambda data: None)
+
+
 @pytest.fixture
 def config(tmp_path):
     return replace(

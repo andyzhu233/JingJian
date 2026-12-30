@@ -53,7 +53,8 @@ def authenticate(client, username, password, action):
 
 def upload(client, filename):
     with (INPUTS / filename).open("rb") as image:
-        photo = request(client, "POST", "/photos", 201,
+        role = "garment" if "garment" in filename else "person"
+        photo = request(client, "POST", "/photos?role=" + role, 201,
                         files={"file": (filename, image, "image/jpeg")}).json()
     summary["photos"][filename] = photo
     return photo["id"]

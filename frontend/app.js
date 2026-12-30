@@ -3,7 +3,7 @@ import {createTemplateManager} from './template-manager.js'
 import {size,time} from './admin-view.js'
 const $=s=>document.querySelector(s), dialog=$('dialog'), body=$('#body'), form=$('#editor')
 const modes={id_photo:'智能证件照',virtual_tryon:'虚拟试穿',portrait:'AI 写真'}
-const names={standard:'标准证件照',transparent:'透明底 PNG',print_layout:'六寸排版',portrait:'AI 写真',tryon:'虚拟试穿',mock_preview:'模拟预览'}
+const names={standard:'标准证件照',transparent:'透明底 PNG',print_layout:'六寸排版',portrait:'AI 写真 · AI 生成',tryon:'虚拟试穿 · AI 生成',mock_preview:'模拟预览'}
 const states={running:'制作中',queued:'等待处理',succeeded:'制作完成',failed:'制作失败',cancelled:'已取消',unknown:'待核对'}
 const styles=['商务精英','复古胶片','时尚杂志','新中式']
 const esc=s=>String(s).replace(/[<>&"']/g,c=>`&#${c.charCodeAt()};`)
@@ -71,7 +71,7 @@ function track(id,delay=2000){
   if(busy(job)){
    if(open)updateProgress(job)
    const row=document.getElementById('stage-'+id)
-   if(row)row.textContent=phase(job)
+   if(row)renderStage(row,job)
    entry.timer=setTimeout(check,open&&job.type==='virtual_tryon'?1200:Date.now()-entry.start<30000?2000:5000)
    return
   }
@@ -745,7 +745,7 @@ function templateOptions(cap){
  $('#settings').innerHTML=`<label>${portrait?'写真风格':'选择上装'}<select id="template">${options.map(t=>`<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}<option value="">${portrait?'自定义写真':'上传服装图片'}</option></select></label><div class="ref"></div>`+(portrait?
  `<label>画面描述<textarea id="prompt" rows="3" maxlength="8000"></textarea></label><label>生成张数<input id="count" type="number" min="1" max="${cap?.mock?1:6}" required value="1"></label>
  ${cap?.execution==='cloud'&&cap.available?'<p id="cost"></p><label><input id="consent" type="checkbox" required>同意将所选人像、参考图及描述发送至阿里云百炼（北京）生成写真，费用由配置的账号承担。</label>':''}`:
- `<div id="clothes"><label>服装图片<input type="file" id="garment" accept="image/png,image/jpeg,image/webp"></label><label>服装图类型<select id="category"><option value="flat-lay">平铺图</option><option value="model">模特着装图</option></select></label></div>`)
+ `<div id="clothes"><label>服装图片（不超过 10 MB）<input type="file" id="garment" accept="image/png,image/jpeg,image/webp"></label><label>服装图类型<select id="category"><option value="flat-lay">平铺图</option><option value="model">模特着装图</option></select></label></div>`)
  const select=$('#template')
  if(!portrait&&options.length){
   const ref=$('.ref')
@@ -797,12 +797,39 @@ function templateOptions(cap){
   update()
  }
  select.onchange=apply
- if(portrait){$('#count').oninput=update;$('#prompt').oninput=resetConsent}
+ if(portrait){
+  $('#count').oninput=update;$('#prompt').oninput=resetConsent
+  const consent=$('#consent')
+  if(consent)consent.onchange=async()=>{
+   if(!consent.checked)return
+   consent.checked=false
+   if(!person)return note('请先选择人物照片')
+   const id=person.id
+   if(await requestPermission(true,$('#cost').textContent+'，由配置的账号承担费用。')&&consent.isConnected&&id===person?.id)consent.checked=true
+  }
+ }
  apply()
 }
 
 let uploading=false,submitting=false,version=0,budgetVersion=0,budget
 const money=n=>'¥'+(n/1e6).toFixed(4)
+function requestPermission(cloud,extra=''){
+ return new Promise(resolve=>{
+  const owner=session.user,seq=rev
+  const text=cloud?
+   '所选人像、参考图和描述将发送至阿里云百炼（北京）。生成结果会标注 AI 生成。云端处理和留存以服务商政策为准，本地删除不会清除第三方副本。':
+   '照片将上传到当前镜间服务器，进行单人脸、清晰度和尺寸检测。通过后存入你的照片库。证件照与试穿在本机处理，云端写真另行征求授权。'
+  show(cloud?'确认云端生成':'照片使用授权',`<div class="permission"><p>${text}</p>
+   <p>新照片和作品保留 7 天，你可以提前删除。请确认已获得照片中人物的授权。</p>
+   ${extra?'<p class="hint">'+esc(extra)+'</p>':''}
+   <div class="row"><button id="decline">取消</button><button class="primary" id="accept">${cloud?'同意云端处理':'同意并检测'}</button></div></div>`)
+  const accept=$('#accept')
+  let approved=false
+  dialog.addEventListener('close',()=>resolve(approved&&owner===session.user&&seq===rev),{once:true})
+  $('#decline').onclick=()=>dialog.close()
+  accept.onclick=()=>{approved=true;dialog.close()}
+ })
+}
 function resetConsent(){if($('#consent'))$('#consent').checked=false}
 async function refreshBudget(){
  const ticket=++budgetVersion
@@ -812,6 +839,7 @@ async function refreshBudget(){
  budget=data
  syncSubmit()
  if($('#usage'))$('#usage').textContent=data?
+  (data.trials?`今日体验 · 已用 ${data.trials.used} 次${data.trials.limit==null?'':'，剩余 '+data.trials.remaining+' 次'}（失败重试不重复计次）\n`:'')+
   `今日 API 预估 · 个人 ${money(data.personal)}，预留 ${money(data.held)}\n全站已用 ${money(data.spent)}，预留 ${money(data.reserved)}\n剩余 ${money(data.remaining)} / ${money(data.daily)}（北京 00:00 重置）`:'暂时无法读取预算'
 }
 const billMoney=n=>n==null?'—':'¥'+(n/1e6).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:6})
@@ -917,10 +945,13 @@ function syncSubmit(){
   blocked||=!ok
  }
  $('#submit').disabled=blocked
- $('#submit span').textContent=session.user&&!cap?.available?'暂不可用':uploading?'正在更换照片…':submitting?'正在提交…':needsPreview?'等待预览就绪':cap?.mock?'运行模拟预览':'开始制作'
+ $('#submit span').textContent=session.user&&!cap?.available?'暂不可用':uploading?'正在检查照片…':submitting?'正在提交…':needsPreview?'等待预览就绪':cap?.mock?'运行模拟预览':'开始制作'
 }
 function selectPhoto(p){
  person=p
+ const report=$('#qualityReport')
+ report.hidden=!p?.quality
+ report.textContent=p?.quality?`检测通过 · 1 张人脸 · 清晰度合格 · ${p.quality.width} × ${p.quality.height} px · ${size(p.size_bytes)}`:''
  schedulePreview()
  resetConsent()
  syncSubmit()
@@ -929,20 +960,23 @@ function selectPhoto(p){
  if(p)$('#source').src=url('photos',p.id)
  else $('#source').removeAttribute('src')
 }
-async function upload(file){
- if(file.size>20971520)throw Error('照片不能超过 20 MB')
+async function upload(file,role='person'){
+ if(file.size>10485760)throw Error('照片不能超过 10 MB')
  const data=new FormData()
  data.append('file',file)
- return api('photos',data)
+ return api('photos?role='+role,data)
 }
-async function choose(file){
+async function choose(file,saved=null){
  if(!session.user)return login()
- if(!file||uploading||submitting)return
+ if((!file&&!saved)||uploading||submitting)return
  const token=++version
  uploading=true
  selectPhoto(null)
  try{
-  const photo=await upload(file)
+  if(file?.size>10485760)throw Error('照片不能超过 10 MB')
+  if(!saved&&!(await requestPermission(false)))return
+  if(token!==version)return
+  const photo=saved?{...saved,quality:await api('photos/'+saved.id+'/quality')}:await upload(file)
   if(token===version)selectPhoto(photo)
  }catch(err){if(token===version)note(err.message)}
  finally{if(token===version){uploading=false;syncSubmit()}}
@@ -984,7 +1018,7 @@ form.onsubmit=async e=>{
     }
    }else if(!request.template_id){
     request.params.garment_photo_type=$('#category').value
-    const garment=await upload($('#garment').files[0])
+    const garment=await upload($('#garment').files[0],'garment')
     if(seq!==rev)return
     request.inputs.push({role:'garment',photo_id:garment.id})
    }
@@ -1029,6 +1063,7 @@ function thumbnail(type,p){
  return `<div><button class="thumb" data-item="${p.id}"><img loading="lazy" src="${url(type,p.id)}" alt="${esc(name)}"></button><span class="caption">${esc(name)}</span>${p.width?`<small>${p.width} × ${p.height} px</small>`:''}${expiry(p)}</div>`
 }
 function phase(job){
+ if(job.step==='timeout')return job.status==='unknown'?'写真超时 · 待核对':'写真超时'
  if(!busy(job))return states[job.status]
  if(job.step==='gpu_polling'&&job.sample_step){
   const total=job.params?.num_timesteps||30
@@ -1036,9 +1071,28 @@ function phase(job){
  }
  return ({queued:'等待处理',preparing:'准备素材',gpu_submitting:'提交至试穿模型',gpu_polling:'等待模型采样',submitting:'提交云端',polling:'云端生成中',downloading:'下载成片'})[job.step]||states[job.status]
 }
+function tickQueue(){
+ document.querySelectorAll('[data-queue]').forEach(el=>{
+  el.textContent='已排队 '+Math.max(0,Math.floor((Date.now()-Date.parse(el.dataset.queue))/1000))+' 秒'
+ })
+}
+setInterval(tickQueue,1000)
+function renderStage(el,job){
+ el.textContent=phase(job)
+ if(job.status==='queued'){
+  el.dataset.queue=job.created_at
+  tickQueue()
+ }else delete el.dataset.queue
+}
+function queueSummary(job){
+ if(!job.started_at)return ''
+ const ms=Math.max(0,Date.parse(job.started_at)-Date.parse(job.created_at))
+ return '排队用时 '+(ms/1000).toFixed(2)+' 秒'
+}
 function updateProgress(job){
  $('#title').textContent=modes[job.type]+' · '+states[job.status]
- $('#phase').textContent=phase(job)
+ renderStage($('#phase'),job)
+ $('#queueSummary').textContent=queueSummary(job)
  if(job.sample_step){
   const bar=$('.job-progress'),total=job.params?.num_timesteps||30
   bar.classList.add('measured')
@@ -1050,18 +1104,43 @@ function updateProgress(job){
 function progress(job){
  const waiting=busy(job)
  if(waiting)track(job.id)
- show(`${modes[job.type]} · ${states[job.status]}`,`
+ const standard=job.type==='id_photo'&&job.works.find(w=>w.kind==='standard')
+ show(`${modes[job.type]} · ${job.step==='timeout'?phase(job):states[job.status]}`,`
+ <small id="queueSummary">${queueSummary(job)}</small>
  ${job.template_version?`<small>本次制作使用的模板版本为 v${job.template_version}</small>`:''}
  ${job.mock?'<p class="hint">模拟任务，仅返回原图预览。</p>':''}
  ${waiting?`<p>可以关闭此弹窗，制作完成后会在站内提醒你。</p><strong id="phase" aria-live="polite"></strong><div class="job-progress" role="progressbar" aria-labelledby="title" data-job="${esc(job.id)}"></div>`:''}
+ ${job.retryable?'<button id="retryJob" class="primary wide">重试一次（不扣体验次数）'+(job.retry_cost?' · 预计 '+money(job.retry_cost):'')+'</button>':''}
  ${job.error?`<p>${esc(job.error.message||job.error)}</p>`:''}
  ${job.status==='unknown'?'<p>请先核对云端受理情况，避免重复付费。</p>':''}
  ${job.warnings.filter(s=>!s.includes('Mock')).map(s=>`<p>${esc(s)}</p>`).join('')}
  <div class="picker">${job.works.map(w=>thumbnail('works',w)).join('')}</div>
  ${job.works.length?'<p>点击图片查看大图或下载。</p>':job.status==='succeeded'?'<p>本次作品已到期或已删除。</p>':''}
+ ${standard?`<a id="downloadStandard" class="primary wide" download="证件照.jpg" href="${url('works',standard.id)}">下载证件照 JPG</a>`:''}
  <a href="#works" class="outline wide">查看作品库</a>`,true)
  if(waiting)updateProgress(job)
- body.querySelector('a').onclick=()=>dialog.close()
+ if(job.retryable)$('#retryJob').onclick=async e=>{
+  const owner=session.user,button=e.currentTarget
+  button.disabled=true
+  try{
+   const payload={}
+   if(job.type==='portrait'&&!job.mock){
+    payload.consent_version=caps.portrait?.consent_version
+    if(!payload.consent_version)throw Error('请刷新后核对写真服务配置')
+    if(!await requestPermission(true,'重试不扣体验次数。将重新调用云端服务，预计 '+money(job.retry_cost)+'，可能再次计费。')){
+     if(owner===session.user&&!dialog.open)progress(job)
+     return
+    }
+   }
+   const next=await api('jobs/'+job.id+'/retry',payload)
+   if(owner!==session.user)return
+   if(busy(next))track(next.id)
+   progress(next)
+   if(payload.consent_version)refreshBudget()
+  }catch(err){note(err.message)}
+  finally{button.disabled=false}
+ }
+ body.querySelector('a[href="#works"]').onclick=()=>dialog.close()
  body.querySelectorAll('[data-item]').forEach((b,i)=>b.onclick=()=>detail('works',job.works[i],()=>progress(job)))
 }
 function detail(type,p,back){
@@ -1095,9 +1174,9 @@ function detail(type,p,back){
  }
  $('#again').onclick=async e=>{
   if(!work){
-   selectPhoto(p)
-   location.hash='id_photo'
    dialog.close()
+   location.hash='id_photo'
+   await choose(null,p)
    return
   }
   const b=e.currentTarget
@@ -1126,9 +1205,12 @@ async function list(type,page=1,pick=false){
  target.innerHTML=`<div class="${type==='jobs'?'':'gallery'}">${data.items.map(p=>type==='jobs'?
  `<button class="record" data-item="${p.id}">${modes[p.type]}${p.mock?' · 模拟':''}<small>${new Date(p.created_at).toLocaleString()}</small><span id="stage-${p.id}">${phase(p)}</span></button>`:thumbnail(type,p)).join('')}</div>
  ${pages>1?`<div class="row pagination"><button id="prev" ${page===1?'disabled':''}>上一页</button>${page} / ${pages}<button id="next" ${page===pages?'disabled':''}>下一页</button></div>`:''}`
+ if(type==='jobs')for(const job of data.items){
+  if(busy(job)){renderStage(document.getElementById('stage-'+job.id),job);track(job.id)}
+ }
  target.querySelectorAll('[data-item]').forEach((b,i)=>b.onclick=async()=>{
   const item=data.items[i]
-  if(pick){if(!uploading&&!submitting)selectPhoto(item);dialog.close()}
+  if(pick){dialog.close();await choose(null,item)}
   else if(type==='jobs')progress(await api('jobs/'+item.id))
   else detail(type,item)
  })

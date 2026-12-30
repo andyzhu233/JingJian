@@ -4,6 +4,7 @@ import asyncio
 import tempfile
 import threading
 import unittest
+from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -90,6 +91,94 @@ class Sandbox(unittest.TestCase):
 
 
 class LifecycleTests(Sandbox):
+    def test_history_45_due_2_future_2_existing_with_rollback(self):
+        # Fictional ids and test bytes only. Simulate a pre-policy database.
+        import sqlite3
+        import shutil
+        self.sql("DELETE FROM photos WHERE id=?",self.legacy[0])
+        self.sql("DELETE FROM files WHERE id=?",self.legacy[1])
+        self.legacy[2].unlink()
+        expired = [self.add_file("photos") for _ in range(15)]
+        expired += [self.add_file("works") for _ in range(30)]
+        future = [self.add_file("works",START+timedelta(days=3)) for _ in range(2)]
+        self.sql("DELETE FROM jj_deadlines")
+        existing = [self.add_file("works",START+timedelta(days=4)) for _ in range(2)]
+        backup = self.root/"synthetic-backup"
+        backup.mkdir()
+        with closing(sqlite3.connect(self.root/"tmp.db")) as src, closing(sqlite3.connect(backup/"snapshot.db")) as dst:
+            src.backup(dst)
+        for kind in ("uploads","works"):
+            shutil.copytree(self.root/kind,backup/kind)
+        with self.engine.begin() as conn:
+            self.assertEqual(policy.legacy_deadlines(conn),{"photos":15,"works":32})
+            self.assertEqual(policy.legacy_deadlines(conn,apply=True),{"photos":15,"works":32})
+            self.assertEqual(policy.legacy_deadlines(conn,apply=True),{"photos":0,"works":0})
+        self.assertEqual(self.run_once(DUE,batch=3)["removed"],45)
+        self.assertFalse(any(p.exists() for _,_,p in expired))
+        self.assertTrue(all(p.exists() for _,_,p in future+existing))
+        restore=self.root/"synthetic-restore"
+        shutil.copytree(backup,restore)
+        with closing(sqlite3.connect(restore/"snapshot.db")) as conn, conn:
+            self.assertEqual(conn.execute("PRAGMA quick_check").fetchone(),("ok",))
+            self.assertEqual(conn.execute("SELECT count(*) FROM jj_deadlines").fetchone(),(2,))
+            rows=conn.execute("SELECT path FROM files").fetchall()
+            self.assertEqual(len(rows),49)
+            self.assertTrue(all((restore/row[0]).read_bytes()==b"temporary test bytes" for row in rows))
+
+    def test_out_of_order_grants_across_batches_use_last_expiration(self):
+        last, fid, path = self.add_file("works",START+timedelta(days=1))
+        self.add_file("photos",START,fid=fid)
+        self.assertEqual(self.run_once(DUE+timedelta(days=2),batch=1)["removed"],1)
+        self.assertEqual(self.sql("SELECT queued_at FROM jj_reclaim WHERE file_id=?",fid),
+                         [(stamp(DUE+timedelta(days=1)),)])
+        self.assertFalse(path.exists())
+
+    def test_legacy_preview_and_explicit_migration(self):
+        existing = self.add_file("works", START + timedelta(days=1))
+        old = self.add_file("works", START)
+        self.sql("DELETE FROM jj_deadlines WHERE item_id=?", old[0])
+        with self.engine.begin() as conn:
+            assert policy.legacy_deadlines(conn) == {"photos": 1, "works": 1}
+            assert policy.legacy_deadlines(conn, apply=True) == {"photos": 1, "works": 1}
+            assert policy.legacy_deadlines(conn, apply=True) == {"photos": 0, "works": 0}
+        self.assertEqual(self.visible("photos", DUE-timedelta(milliseconds=1)), {self.legacy[0]})
+        self.assertFalse(self.visible("photos", DUE))
+        self.assertEqual(self.visible("works", DUE), {existing[0]})
+        self.assertEqual(self.run_once(DUE)["removed"], 2)
+        self.assertTrue(existing[2].is_file())
+
+    def test_locked_file_retry_before_24h(self):
+        from app.audit import cleanup_counts
+        from unittest.mock import patch
+        _, _, path = self.add_file()
+        with patch.object(Path, "unlink", side_effect=PermissionError(13, "locked")):
+            self.assertEqual(self.run_once(DUE)["failed"], 1)
+            self.assertTrue(path.exists())
+            with self.engine.connect() as conn:
+                assert cleanup_counts(conn, DUE+timedelta(hours=23, minutes=59))["overdue_24h"] == 0
+        self.assertEqual(self.run_once(DUE+timedelta(hours=23, minutes=59))["removed"], 1)
+        self.assertFalse(path.exists())
+        self.assertEqual(self.sql("SELECT queued_at,cleaned_at FROM jj_reclaim"),
+                         [(stamp(DUE),stamp(DUE+timedelta(hours=23, minutes=59)))])
+
+    def test_continuous_lock_triggers_overdue_and_preserves_actual_cleanup_time(self):
+        from app.audit import cleanup_counts
+        from unittest.mock import patch
+        _, _, path = self.add_file("works")
+        limit = DUE + timedelta(hours=24)
+        with patch.object(Path, "unlink", side_effect=PermissionError(13, "locked")):
+            self.assertEqual(self.run_once(DUE)["failed"], 1)
+            self.assertEqual(self.run_once(limit)["failed"], 1)
+            self.assertTrue(path.exists())
+            self.assertFalse(self.visible("works", limit))
+            with self.engine.connect() as conn:
+                self.assertEqual(cleanup_counts(conn, limit)["overdue_24h"], 1)
+        recovered = limit + timedelta(minutes=15)
+        self.assertEqual(self.run_once(recovered)["removed"], 1)
+        self.assertFalse(path.exists())
+        self.assertEqual(self.sql("SELECT queued_at,cleaned_at FROM jj_reclaim"),
+                         [(stamp(DUE), stamp(recovered))])
+
     def test_suspended_computer_does_not_reset_the_24_hour_deadline(self):
         _, fid, path = self.add_file()
         self.sql("INSERT INTO jobs VALUES ('j', ?, 'running')", OWNER)

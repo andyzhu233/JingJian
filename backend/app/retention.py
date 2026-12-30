@@ -58,6 +58,22 @@ def install(conn):
             END""")
 
 
+def legacy_deadlines(conn, *, apply=False):
+    """Explicit migration only. Preserve existing grants and base dates on creation."""
+    counts = {}
+    for kind in MEDIA:
+        missing = (f" FROM {kind} m WHERE NOT EXISTS (SELECT 1 FROM jj_deadlines d "
+                   f"WHERE d.kind='{kind}' AND d.item_id=m.id)")
+        counts[kind] = conn.exec_driver_sql("SELECT count(*)" + missing).scalar_one()
+        if apply:
+            conn.exec_driver_sql(
+                "INSERT INTO jj_deadlines(kind,item_id,expires_at) "
+                f"SELECT '{kind}', m.id, strftime('%Y-%m-%dT%H:%M:%fZ', m.created_at, "
+                f"'+{RETENTION_DAYS} days')" + missing
+            )
+    return counts
+
+
 def _deadline_query(resource):
     return (
         select(DEADLINES.c.expires_at)
@@ -215,13 +231,14 @@ def sweep(engine, root, *, batch=BATCH_SIZE, now=None):
     totals = {"expired": 0, "removed": 0, "failed": 0, "held": 0, "skipped": 0}
     with engine.connect() as conn:
         end = conn.exec_driver_sql("SELECT coalesce(max(seq),0) FROM jj_deadlines").scalar_one()
-    cursor = 0
-    while cursor < end:
+    # Delete in expiry order, not insertion order. A shared file may span
+    # batches after importing legacy grants. Its last expiry starts the clock.
+    while end:
         with _write(engine) as conn:
             rows = conn.exec_driver_sql(
                 """SELECT seq,kind,item_id,expires_at FROM jj_deadlines
-                   WHERE seq>? AND seq<=? AND expires_at<=? ORDER BY seq LIMIT ?""",
-                (cursor, end, cutoff, batch),
+                   WHERE seq<=? AND expires_at<=? ORDER BY expires_at,seq LIMIT ?""",
+                (end, cutoff, batch),
             ).all()
             if not rows:
                 break
@@ -236,7 +253,8 @@ def sweep(engine, root, *, batch=BATCH_SIZE, now=None):
                     deadlines[fid] = max(deadlines.get(fid, due), due)
                     totals["expired"] += 1
             queue_files(conn, deadlines, now=now, due_by_file=deadlines)
-            cursor = rows[-1].seq
+            # Broken references must not cause an endless sweep.
+            conn.exec_driver_sql("DELETE FROM jj_deadlines WHERE seq=?", [(r.seq,) for r in rows])
 
     with engine.connect() as conn:
         end = conn.exec_driver_sql(
@@ -262,9 +280,12 @@ def sweep(engine, root, *, batch=BATCH_SIZE, now=None):
     return totals
 
 
-async def maintenance(engine, root, stop, *, interval=INTERVAL, runner=None):
+async def maintenance(engine, root, stop, *, interval=INTERVAL, runner=None, startup=True):
     """Run off the event loop. Finish any transaction before disposing the engine."""
-    source = "startup"
+    source = "startup" if startup else "scheduled"
+    if not startup:
+        with suppress(TimeoutError):
+            await asyncio.wait_for(stop.wait(), timeout=interval)
     while not stop.is_set():
         try:
             if runner is None:

@@ -48,7 +48,7 @@ class CleanupRunner:
             outcome = "failed"
             try:
                 stats = retention.sweep(self.engine, self.root)
-                outcome = "partial" if stats["failed"] else "succeeded"
+                outcome = "partial" if stats["failed"] or stats["held"] else "succeeded"
             finally:
                 values = tuple(
                     stats.get(k) for k in ("expired", "removed", "held", "failed", "skipped")

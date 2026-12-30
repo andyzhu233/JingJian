@@ -11,7 +11,7 @@ import httpx
 from PIL import Image, UnidentifiedImageError
 from sqlalchemy import select
 
-from . import qwen_provider, retention
+from . import qwen_provider, retention, quality
 from .db import write
 from .models import api_usage, files, job_inputs, jobs, utc, uuid, works
 from .storage import drop_inputs, release_files, unlink_files
@@ -52,6 +52,17 @@ def local_id_photo(person, directory, params):
     from .hivision_adapter import run_id_photo
 
     return run_id_photo(person, directory, params)
+
+
+PORTRAIT_SECONDS = 180
+
+
+class PortraitTimeout(TimeoutError):
+    """Deadline measured from dispatch, independent of provider/billing state."""
+
+
+def portrait_deadline(started_at):
+    return datetime.fromisoformat(started_at) + timedelta(seconds=PORTRAIT_SECONDS)
 
 
 class Scheduler:
@@ -135,13 +146,13 @@ class Scheduler:
             await asyncio.gather(*tasks, return_exceptions=True)
             self.pool.shutdown(wait=True, cancel_futures=True)
 
-    def failure(self, conn, job, status, message):
+    def failure(self, conn, job, status, message, *, timed_out=False):
         conn.execute(
             jobs.update()
             .where(*attempt_filter(job))
             .values(
                 status=status,
-                step=status,
+                step="timeout" if timed_out else status,
                 error=message,
                 updated_at=utc(),
                 result_urls=None,
@@ -170,8 +181,15 @@ class Scheduler:
                     .where(jobs.c.id == jid, jobs.c.status == "queued")
                     .values(**{k: job[k] for k in ("status", "step", "attempt_id", "updated_at")})
                 )
+                conn.exec_driver_sql(
+                    "INSERT OR IGNORE INTO jj_job_start VALUES (?, ?)", (jid, job["updated_at"])
+                )
             elif job["status"] != "running":
                 return
+            if job["type"] == "portrait":
+                started = conn.exec_driver_sql(
+                    "SELECT started_at FROM jj_job_start WHERE job_id=?", (jid,)
+                ).scalar() or job["updated_at"]
             inputs = conn.execute(
                 select(job_inputs.c.role, files.c.path)
                 .join(files)
@@ -195,7 +213,24 @@ class Scheduler:
             elif job["type"] == "virtual_tryon":
                 outputs = await self.tryon(job, dict(inputs), dest)
             else:
-                outputs = await self.portrait(job, inputs, dest)
+                deadline = portrait_deadline(started)
+                remaining = (deadline - datetime.now(UTC)).total_seconds()
+                if remaining <= 0:
+                    raise PortraitTimeout()
+                timer = asyncio.timeout(remaining)
+                try:
+                    async with timer:
+                        outputs = await self.portrait(job, inputs, dest, deadline)
+                except TimeoutError as exc:
+                    if timer.expired():
+                        # Windows event-loop timers can fire a clock tick early.
+                        # Do not record timeout until past the persisted millisecond deadline.
+                        while (left := (deadline - datetime.now(UTC)).total_seconds()) >= -0.001:
+                            await asyncio.sleep(max(0.016, left + 0.002))
+                        raise PortraitTimeout() from exc
+                    raise
+                if datetime.now(UTC) > deadline:
+                    raise PortraitTimeout()
             self.publish(job, dest, outputs)
         except Exception as exc:
             # This is the job boundary. Persist the failure without logging signed URLs or photo data.
@@ -224,7 +259,11 @@ class Scheduler:
                         message = str(exc)
                     elif isinstance(exc, httpx.HTTPStatusError):
                         message += f"，HTTP {exc.response.status_code}"
-                    self.failure(conn, current, status, f"{message} ({name})")
+                    if isinstance(exc, PortraitTimeout):
+                        self.failure(conn, current, status, "写真处理超时（执行时限 180 秒）",
+                                     timed_out=True)
+                    else:
+                        self.failure(conn, current, status, f"{message} ({name})")
             self.clean_attempt(jid, dest)
             raise
         self.clean_attempt(jid, dest)
@@ -232,7 +271,14 @@ class Scheduler:
     def clean_attempt(self, jid, dest):
         with write(self.engine) as conn:
             deleted = conn.scalar(select(jobs.c.deleted_at).where(jobs.c.id == jid))
-            tickets = release_files(conn, drop_inputs(conn, jid)) if deleted else []
+            if deleted:
+                tickets = release_files(conn, drop_inputs(conn, jid))
+            else:
+                # Retry pending revocations as soon as the last active reader finishes.
+                tickets = conn.exec_driver_sql(
+                    "SELECT DISTINCT q.ticket FROM jj_reclaim q JOIN job_inputs i "
+                    "ON q.file_id=i.file_id WHERE q.cleaned_at IS NULL AND i.job_id=?", (jid,)
+                ).scalars().all()
         retention.drain(self.engine, self.settings.data, tickets)
         dest.resolve().relative_to((self.settings.data / "jobs").resolve())
         shutil.rmtree(dest)
@@ -344,6 +390,7 @@ class Scheduler:
             if result["status"] == "succeeded":
                 path = (self.settings.data / result["output_rel_path"]).resolve()
                 path.relative_to(directory.resolve())
+                await asyncio.to_thread(quality.label_portrait, path)
                 return [output_record(path, "tryon")]
             if result["status"] == "failed":
                 raise ValueError(f"GPU 执行失败：{result['error']}")
@@ -351,7 +398,7 @@ class Scheduler:
                 raise TimeoutError("GPU task exceeded its time limit")
             await asyncio.sleep(self.settings.poll_seconds)
 
-    async def portrait(self, job, inputs, directory):
+    async def portrait(self, job, inputs, directory, deadline):
         settings = self.settings
         params = job["params"]
         with self.engine.connect() as conn:
@@ -368,6 +415,8 @@ class Scheduler:
             with write(self.engine) as conn:
                 if not settings.portrait_enabled():
                     raise ValueError("Portrait submissions closed")
+                if datetime.now(UTC) >= deadline:
+                    raise PortraitTimeout()
                 live = conn.execute(
                     jobs.update()
                     .where(*attempt_filter(job), jobs.c.deleted_at.is_(None))
@@ -406,7 +455,6 @@ class Scheduler:
                 )
             job.update(external_task_id=result["task_id"], step="polling", updated_at=utc())
 
-        deadline = datetime.fromisoformat(job["updated_at"]) + timedelta(hours=24)
         while job["step"] == "polling":
             result = await self.retry_read(
                 deadline,
@@ -448,7 +496,7 @@ class Scheduler:
                 raise RuntimeError("Provider reported terminal failure")
             elif status in {"PENDING", "QUEUED", "RUNNING"}:
                 if datetime.now(UTC) >= deadline:
-                    raise TimeoutError("Provider task expired")
+                    raise PortraitTimeout()
                 await asyncio.sleep(settings.poll_seconds)
             else:
                 raise RuntimeError("Unknown provider status")
@@ -469,6 +517,7 @@ class Scheduler:
                         path,
                         max_attempts=3,
                     )
+                await asyncio.to_thread(quality.label_portrait, path)
                 outputs.append(output_record(path, "portrait"))
             except (httpx.HTTPError, UnidentifiedImageError) as exc:
                 logger.warning(

@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
+from contextlib import closing
 from contextlib import ExitStack
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -81,7 +82,7 @@ class PrivacyAPI(unittest.TestCase):
         return result["user"]["id"]
 
     def upload(self):
-        data = (BACKEND.parent / "assets/materials/style1_business_window.jpg").read_bytes()
+        data = (BACKEND / "tests/fixtures/glasses.jpg").read_bytes()
         result = self.request(
             "POST", "/photos", 201, files={"file": ("sample.jpg", data, "image/jpeg")}
         ).json()
@@ -298,7 +299,10 @@ class PrivacyAPI(unittest.TestCase):
                 time.sleep(0.05)
             else:
                 self.fail("Pending job did not finish")
-        self.assertEqual(retention.sweep(self.engine, self.root)["removed"], 1)
+        # No manual sweep: finishing the job must wake the pending deletion.
+        deadline = time.monotonic() + 3
+        while list((self.root / "uploads").glob("*/*.*")) and time.monotonic() < deadline:
+            time.sleep(0.02)
         self.assertFalse(list((self.root / "uploads").glob("*/*.*")))
         wid = job["works"][0]["id"]
         self.assertTrue(self.request("GET", f"/works/{wid}/file").content)
@@ -486,6 +490,71 @@ class PrivacyAPI(unittest.TestCase):
             {p: v for p, v in stored["paths"].items() if p.startswith(API + "/admin/")}, admin_paths
         )
         self.assertEqual(set(admin_paths[API + "/admin/cleanup/run"]), {"post"})
+
+    def test_downtime_expired_and_locked_catchup(self):
+        from app.models import utc
+        from datetime import UTC
+        import sqlite3
+        self.login("restart-demo", register=True)
+        expired, locked, fresh = self.upload(), self.upload(), self.upload()
+        _, wid = self.finish(expired)
+        root = self.root
+        with self.engine.connect() as conn:
+            path = root / conn.exec_driver_sql(
+                "SELECT f.path FROM files f JOIN photos p ON p.file_id=f.id WHERE p.id=?", (locked,)
+            ).scalar_one()
+        original = Path.unlink
+
+        def deny_locked(item, *args, **kwargs):
+            if item == path:
+                raise PermissionError(13, "test lock")
+            return original(item, *args, **kwargs)
+
+        with patch.object(Path, "unlink", deny_locked):
+            self.request("DELETE", f"/photos/{locked}", 204)
+            self.request("GET", f"/photos/{locked}/file", 404)
+            self.assertTrue(path.exists())
+        self.service.close()
+        due = utc(datetime.now(UTC) - timedelta(hours=27))
+        with closing(sqlite3.connect(root/"jingjian.sqlite3")) as conn, conn:
+            conn.execute("UPDATE jj_deadlines SET expires_at=? WHERE item_id IN (?,?)",(due,expired,wid))
+            conn.execute("UPDATE jj_reclaim SET queued_at=? WHERE cleaned_at IS NULL",(due,))
+        for _ in range(2):
+            restored = create_app(self.config, transport=httpx.MockTransport(reject_external))
+            with TestClient(restored) as client:
+                self.client = client
+                # Startup processing must be complete before any request.
+                self.assertFalse(path.exists())
+                with restored.state.engine.connect() as conn:
+                    rows = conn.exec_driver_sql("SELECT queued_at,cleaned_at FROM jj_reclaim").all()
+                    self.assertEqual(len(rows),3)
+                    self.assertTrue(all(q == due and t is not None for q,t in rows))
+                self.login("restart-demo")
+                self.request("GET", f"/photos/{expired}/file",404)
+                self.request("GET", f"/works/{wid}/file",404)
+                self.request("GET", f"/photos/{fresh}/file")
+                self.login("admin")
+                stats=self.request("GET","/admin/cleanup").json()
+                self.assertEqual((stats["pending"],stats["overdue_24h"],stats["late_cleaned_24h"]),(0,0,3))
+
+    def test_standalone_cleanup_without_service(self):
+        import importlib.util
+        import sqlite3
+        spec = importlib.util.spec_from_file_location("maintenance_cli", BACKEND.parent/"scripts/retention_once.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.login("offline-demo",register=True)
+        stale, fresh = self.upload(), self.upload()
+        self.service.close()
+        with closing(sqlite3.connect(self.root/"jingjian.sqlite3")) as conn, conn:
+            conn.execute("UPDATE jj_deadlines SET expires_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-2 hours') WHERE item_id=?",(stale,))
+        self.assertEqual(module.run(self.root)["counts"]["expired_waiting"],1)
+        done=module.run(self.root,execute=True)
+        self.assertEqual(done["sweep"]["removed"],1)
+        self.assertEqual(done["counts"]["late_cleaned_24h"],0)
+        self.assertEqual(module.run(self.root,execute=True)["sweep"]["removed"],0)
+        with closing(sqlite3.connect(self.root/"jingjian.sqlite3")) as conn, conn:
+            self.assertEqual(conn.execute("SELECT id FROM photos").fetchall(),[(fresh,)])
 
     def test_restart_catches_expiration_without_clearing_other_photos(self):
         self.login("owner", register=True)

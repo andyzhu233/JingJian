@@ -27,7 +27,7 @@ function cleanupPage(data,runs){
   <section class="mgr-box mgr-rules"><div class="mgr-title"><h3>清理规则</h3>${badge('有效照片受保护','good')}</div>
    <p>「即将到期」统计未来 24 小时内到期的照片和作品。到期后立即停止访问。</p>
    <p>另存的副本或进行中的任务仍在使用的文件会保留。删除失败会自动重试。</p>
-   <div class="mgr-health-counts"><span>待重试 <b>${number(c.failed)}</b></span><span>超过 24 小时 <b>${number(c.overdue_24h)}</b></span></div>
+   <div class="mgr-health-counts"><span>待重试 <b>${number(c.failed)}</b></span><span>到期满 24 小时仍待清理 <b>${number(c.overdue_24h)}</b></span><span>累计逾期后清理 <b>${number(c.late_cleaned_24h??0)}</b></span></div>
   </section>
  </div>
  <section class="mgr-box mgr-history"><h3>清理记录</h3>

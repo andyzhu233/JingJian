@@ -59,6 +59,7 @@ class Settings:
     billing_secret: str = field(default="", repr=False)
     billing_token: str = field(default="", repr=False)
     billing_product: str = ""
+    daily_trials: int = 0
 
     @classmethod
     def load(cls):
@@ -91,6 +92,7 @@ class Settings:
             billing_secret=get("ALIBABA_CLOUD_ACCESS_KEY_SECRET", "").strip(),
             billing_token=get("ALIBABA_CLOUD_SECURITY_TOKEN", "").strip(),
             billing_product=get("BSS_PRODUCT_CODE", "").strip(),
+            daily_trials=max(0, int(get("TRIAL_DAILY_LIMIT", "0") or "0")),
         )
 
     def portrait_enabled(self):

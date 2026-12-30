@@ -306,3 +306,9 @@ dialog.profile{width:min(470px,94vw);border:0;padding:0;--gutter:28px}
 .framing input[type=range]{padding:0;accent-color:var(--teal)}
 .framing output{float:right;color:var(--teal);font-variant-numeric:tabular-nums}
 .framing summary{font-size:.9rem;margin-top:10px;color:var(--teal);cursor:pointer}
+
+#qualityReport{padding:9px 14px;border:1px solid #c6e6db;background:#ecfaf5;color:#155d50;font-size:13px;line-height:1.7;border-radius:12px;text-align:center;overflow-wrap:anywhere}
+.permission p{line-height:1.75;margin:0 0 16px}
+.permission .row{justify-content:flex-end}
+#queueSummary:not(:empty){display:block;color:#32665c;margin:8px 0}
+#retryJob{margin:12px 0}
